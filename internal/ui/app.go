@@ -2,7 +2,8 @@ package ui
 
 import (
 	"context"
-	// "fmt"
+	"log"
+	"sort"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -18,19 +19,33 @@ const (
 
 // msgReceived carries a new incoming message into the Bubble Tea update loop.
 type msgReceived struct{ msg whatsapp.Message }
+type chatsLoaded struct{ chats []whatsapp.Chat }
 
-// waitForMessage returns a Cmd that blocks until the next event arrives on the
-// channel, then wraps it as a tea.Msg.
-func waitForMessage(ch <-chan whatsapp.Event) tea.Cmd {
+// unknownEvent is returned when we receive an event we don't handle, so
+// Update still re-arms the listener.
+type unknownEvent struct{}
+
+// waitForEvent blocks until the next event on the channel and converts it to a tea.Msg.
+func waitForEvent(ch <-chan whatsapp.Event) tea.Cmd {
 	return func() tea.Msg {
-		evt := <-ch
-		switch e := evt.(type) {
+		switch e := (<-ch).(type) {
 		case whatsapp.MessageEvent:
-			// fmt.Printf("Message received %v\n", e)
 			return msgReceived{msg: e.Message}
+		case whatsapp.ChatsLoadedEvent:
+			return chatsLoaded{chats: e.Chats}
+		case whatsapp.ChatUpdatedEvent:
+			return chatUpdated{chat: e.Chat}
+		default:
+			log.Printf("ui: unhandled event type %T", e)
+			return unknownEvent{}
 		}
-		return nil
 	}
+}
+
+type chatUpdated struct{ chat whatsapp.Chat }
+type messagesLoaded struct {
+	chatJID  string
+	messages []whatsapp.Message
 }
 
 // Root Bubble Tea model.
@@ -46,10 +61,9 @@ type App struct {
 }
 
 func NewApp(client *whatsapp.Client) App {
-	chats, _ := client.Chats()
 	return App{
 		client:   client,
-		chatList: chatList{chats: chats},
+		chatList: chatList{},
 		msgPane:  messagePane{},
 		inputBox: newInputBox(),
 		statusBar: statusBar{
@@ -61,35 +75,53 @@ func NewApp(client *whatsapp.Client) App {
 }
 
 func (a App) Init() tea.Cmd {
-	return waitForMessage(a.client.Events())
+	return waitForEvent(a.client.Events())
 }
 
 func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 
 	case tea.WindowSizeMsg:
-		// fmt.Printf("Update: WindowSizeMsg\n")
 		a.width = msg.Width
 		a.height = msg.Height
 		a.layout()
-		return a, nil
+		return a, waitForEvent(a.client.Events())
+
+	case chatsLoaded:
+		log.Printf("ui: chatsLoaded with %d chats", len(msg.chats))
+		a.chatList.chats = msg.chats
+		return a, tea.Batch(
+			waitForEvent(a.client.Events()),
+			loadMessages(a.client, a.chatList.selectedJID()),
+		)
 
 	case msgReceived:
-		// fmt.Println("Update: MsgReceived")
 		if msg.msg.ChatJID == a.chatList.selectedJID() {
 			a.msgPane.appendMessage(msg.msg)
 		}
-		return a, waitForMessage(a.client.Events())
+		return a, waitForEvent(a.client.Events())
+
+	case chatUpdated:
+		a.upsertChat(msg.chat)
+		return a, waitForEvent(a.client.Events())
+
+	case messagesLoaded:
+		log.Printf("ui: messagesLoaded chatJID=%s count=%d selectedJID=%s", msg.chatJID, len(msg.messages), a.chatList.selectedJID())
+		if msg.chatJID == a.chatList.selectedJID() {
+			a.msgPane.setMessages(msg.messages)
+		}
+		return a, nil
+
+	case unknownEvent:
+		return a, waitForEvent(a.client.Events())
 
 	case tea.KeyMsg:
-		// fmt.Println("Update: KeyMsg")
 		return a.handleKey(msg)
 	}
 
 	// Forward key events to input when in insert mode.
 	if a.statusBar.mode == modeInsert {
 		var cmd tea.Cmd
-		// fmt.Println("Update: InsertMode %v", msg)
 		a.inputBox, cmd = a.inputBox.update(msg)
 		return a, cmd
 	}
@@ -140,14 +172,18 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "j":
 		if a.focus == panelChats {
 			a.chatList.moveDown()
-		} else {
-			a.msgPane.scrollDown()
+			return a, loadMessages(a.client, a.chatList.selectedJID())
 		}
+		a.msgPane.scrollDown()
 	case "k":
 		if a.focus == panelChats {
 			a.chatList.moveUp()
-		} else {
-			a.msgPane.scrollUp()
+			return a, loadMessages(a.client, a.chatList.selectedJID())
+		}
+		a.msgPane.scrollUp()
+	case "enter":
+		if a.focus == panelChats {
+			return a, loadMessages(a.client, a.chatList.selectedJID())
 		}
 	case "g":
 		if a.focus == panelChats {
@@ -163,6 +199,37 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return a, nil
+}
+
+func loadMessages(client *whatsapp.Client, chatJID string) tea.Cmd {
+	if chatJID == "" {
+		return nil
+	}
+	return func() tea.Msg {
+		msgs, err := client.LoadMessages(context.Background(), chatJID)
+		if err != nil {
+			log.Printf("load messages for %s: %v", chatJID, err)
+		}
+		log.Printf("load messages for %s: got %d", chatJID, len(msgs))
+		return messagesLoaded{chatJID: chatJID, messages: msgs}
+	}
+}
+
+// upsertChat adds a new chat or updates an existing one, then re-sorts by recency.
+func (a *App) upsertChat(chat whatsapp.Chat) {
+	for i, c := range a.chatList.chats {
+		if c.JID == chat.JID {
+			a.chatList.chats[i] = chat
+			sort.Slice(a.chatList.chats, func(i, j int) bool {
+				return a.chatList.chats[i].LastMessageAt.After(a.chatList.chats[j].LastMessageAt)
+			})
+			return
+		}
+	}
+	a.chatList.chats = append(a.chatList.chats, chat)
+	sort.Slice(a.chatList.chats, func(i, j int) bool {
+		return a.chatList.chats[i].LastMessageAt.After(a.chatList.chats[j].LastMessageAt)
+	})
 }
 
 func (a *App) layout() {

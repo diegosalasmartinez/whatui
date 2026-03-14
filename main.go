@@ -34,6 +34,9 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Load persisted chats before starting the UI.
+	go client.LoadChats(context.Background())
+
 	p := tea.NewProgram(ui.NewApp(client), tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "error running UI: %v\n", err)
