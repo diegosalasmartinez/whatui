@@ -34,14 +34,23 @@ func (c *Client) Send(ctx context.Context, jid, text string) error {
 	return err
 }
 
+// extractText pulls plain text from a waE2E.Message, covering the common cases.
+func extractText(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
+	if c := msg.GetConversation(); c != "" {
+		return c
+	}
+	if ext := msg.GetExtendedTextMessage(); ext != nil {
+		return ext.GetText()
+	}
+	return ""
+}
+
 // messageFromEvent converts a whatsmeow Message event to our Message type.
 func messageFromEvent(evt *events.Message) Message {
-	content := ""
-	if c := evt.Message.GetConversation(); c != "" {
-		content = c
-	} else if ext := evt.Message.GetExtendedTextMessage(); ext != nil {
-		content = ext.GetText()
-	}
+	content := extractText(evt.Message)
 
 	quotedID := ""
 	if ext := evt.Message.GetExtendedTextMessage(); ext != nil {
