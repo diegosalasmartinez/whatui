@@ -1,0 +1,7 @@
+# whatui configuration
+
+theme = "dark"   # dark | light | catppuccin | gruvbox
+
+# Override default keybinds here (not yet wired up)
+# [keybinds]
+# quit = ":q"

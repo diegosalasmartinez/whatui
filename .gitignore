@@ -1,0 +1,5 @@
+whatui.db
+whatui.db-shm
+whatui.db-wal
+*.png
+whatui   # compiled binary
