@@ -11,11 +11,11 @@ var (
 	colorSender   = lipgloss.Color("75")
 
 	stylePanel = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
+			Border(lipgloss.NormalBorder()).
 			BorderForeground(colorBorder)
 
 	stylePanelFocused = lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
+				Border(lipgloss.NormalBorder()).
 				BorderForeground(colorSelected)
 
 	styleChatItem = lipgloss.NewStyle().Padding(0, 1)

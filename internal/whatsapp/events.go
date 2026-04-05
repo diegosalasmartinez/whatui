@@ -38,8 +38,19 @@ func (ChatUpdatedEvent) isEvent() {}
 func (c *Client) handleEvent(raw interface{}) {
 	switch v := raw.(type) {
 	case *events.Message:
+		if v.SourceWebMsg != nil {
+			return // history messages are handled via HistorySync bulk event
+		}
 		msg := messageFromEvent(v)
-		name := c.nameForJID(v.Info.Chat, v.Info.PushName)
+		if msg.Content == "" {
+			return // skip media, stickers, reactions — nothing to display
+		}
+
+		// Normalize LID JIDs to phone JIDs so the same contact doesn't appear twice.
+		chatJID := c.normalizeJID(context.Background(), v.Info.Chat)
+		msg.ChatJID = chatJID.String()
+
+		name := c.nameForJID(chatJID, v.Info.PushName)
 		log.Printf("message from %s (%s): %q", msg.ChatJID, name, msg.Content)
 
 		// Persist to local store.
@@ -64,6 +75,21 @@ func (c *Client) handleEvent(raw interface{}) {
 	case *events.HistorySync:
 		log.Printf("history sync received: type=%v conversations=%d", v.Data.GetSyncType(), len(v.Data.GetConversations()))
 
+		ctx := context.Background()
+
+		// Build a normalization map (raw conv ID → canonical JID) once so we
+		// don't call normalizeJID twice for each conversation (chats + messages).
+		convos := v.Data.GetConversations()
+		normJID := make(map[string]string, len(convos))
+		for _, conv := range convos {
+			raw := conv.GetID()
+			if jid, err := types.ParseJID(raw); err == nil {
+				normJID[raw] = c.normalizeJID(ctx, jid).String()
+			} else {
+				normJID[raw] = raw
+			}
+		}
+
 		chats := chatsFromHistorySync(v.Data, func(jid types.JID) string {
 			return c.nameForJID(jid, "")
 		})
@@ -71,10 +97,42 @@ func (c *Client) handleEvent(raw interface{}) {
 		if len(chats) == 0 {
 			return
 		}
+
+		// Apply normalized JIDs to parsed chats.
+		for i, chat := range chats {
+			if norm, ok := normJID[chat.JID]; ok {
+				chats[i].JID = norm
+			}
+		}
+
 		// Sort by most recent first.
 		sort.Slice(chats, func(i, j int) bool {
 			return chats[i].LastMessageAt.After(chats[j].LastMessageAt)
 		})
+
+		// Build a name lookup from the normalized JIDs.
+		chatNames := make(map[string]string, len(chats))
+		for _, chat := range chats {
+			chatNames[chat.JID] = chat.Name
+		}
+
+		// Save all chats and their recent messages.
+		for _, chat := range chats {
+			if err := c.store.SaveChat(ctx, chat); err != nil {
+				log.Printf("save history chat %s: %v", chat.JID, err)
+			}
+		}
+		for _, conv := range convos {
+			chatJIDStr := normJID[conv.GetID()]
+			msgs := messagesFromHistorySync(chatJIDStr, conv.GetMessages())
+			chatName := chatNames[chatJIDStr]
+			for _, msg := range msgs {
+				if err := c.store.SaveMessage(ctx, msg, chatName); err != nil {
+					log.Printf("save history message %s: %v", msg.ID, err)
+				}
+			}
+		}
+
 		select {
 		case c.eventsCh <- ChatsLoadedEvent{Chats: chats}:
 		default:

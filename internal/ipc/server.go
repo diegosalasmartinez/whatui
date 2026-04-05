@@ -1,0 +1,225 @@
+package ipc
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"log"
+	"net"
+	"os"
+	"sync"
+
+	"github.com/diegosalas/whatui/internal/whatsapp"
+)
+
+// Server bridges whatsapp.Client events to connected TUI clients over a Unix socket.
+type Server struct {
+	wac     *whatsapp.Client
+	mu      sync.Mutex
+	clients map[*serverConn]struct{}
+}
+
+type serverConn struct {
+	conn   net.Conn
+	sendCh chan Event
+}
+
+func NewServer(wac *whatsapp.Client) *Server {
+	return &Server{
+		wac:     wac,
+		clients: make(map[*serverConn]struct{}),
+	}
+}
+
+// Listen binds the Unix socket and blocks until ctx is cancelled.
+func (s *Server) Listen(ctx context.Context) error {
+	os.Remove(SocketPath)
+	ln, err := net.Listen("unix", SocketPath)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	defer os.Remove(SocketPath)
+
+	go s.pumpEvents(ctx)
+
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+	}()
+
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return nil
+			default:
+				log.Printf("ipc: accept error: %v", err)
+				return err
+			}
+		}
+		sc := &serverConn{conn: conn, sendCh: make(chan Event, 64)}
+		s.addClient(sc)
+		go s.handleConn(sc)
+	}
+}
+
+// pumpEvents reads from the whatsapp event channel and broadcasts to all TUI clients.
+func (s *Server) pumpEvents(ctx context.Context) {
+	ch := s.wac.Events()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case raw, ok := <-ch:
+			if !ok {
+				return
+			}
+			evt := convertEvent(raw)
+			if evt == nil {
+				continue
+			}
+			s.broadcast(*evt)
+		}
+	}
+}
+
+func (s *Server) broadcast(evt Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		select {
+		case c.sendCh <- evt:
+		default:
+			log.Printf("ipc: client buffer full, dropping event")
+		}
+	}
+}
+
+func (s *Server) handleConn(sc *serverConn) {
+	defer s.removeClient(sc)
+	defer close(sc.sendCh)
+
+	// Writer goroutine: encodes events from sendCh to the connection.
+	go func() {
+		enc := json.NewEncoder(sc.conn)
+		for evt := range sc.sendCh {
+			if err := enc.Encode(evt); err != nil {
+				return
+			}
+		}
+	}()
+
+	// Reader: decodes commands from the TUI.
+	scanner := bufio.NewScanner(sc.conn)
+	for scanner.Scan() {
+		var cmd Command
+		if err := json.Unmarshal(scanner.Bytes(), &cmd); err != nil {
+			log.Printf("ipc: bad command: %v", err)
+			continue
+		}
+		s.dispatch(cmd, sc)
+	}
+}
+
+func (s *Server) dispatch(cmd Command, sc *serverConn) {
+	ctx := context.Background()
+	switch cmd.Type {
+	case CmdLoadChats:
+		go func() {
+			chats, err := s.wac.LoadChatsSync(ctx)
+			if err != nil {
+				log.Printf("ipc: loadChats: %v", err)
+				return
+			}
+			ipcChats := make([]Chat, len(chats))
+			for i, c := range chats {
+				ipcChats[i] = convertChat(c)
+			}
+			select {
+			case sc.sendCh <- Event{Type: EvtChatsLoaded, Chats: ipcChats}:
+			default:
+			}
+		}()
+
+	case CmdLoadMessages:
+		go func() {
+			msgs, err := s.wac.LoadMessages(ctx, cmd.ChatJID)
+			if err != nil {
+				log.Printf("ipc: loadMessages %s: %v", cmd.ChatJID, err)
+				return
+			}
+			ipcMsgs := make([]Message, len(msgs))
+			for i, m := range msgs {
+				ipcMsgs[i] = convertMessage(m)
+			}
+			select {
+			case sc.sendCh <- Event{Type: EvtMessagesLoaded, ChatJID: cmd.ChatJID, Messages: ipcMsgs}:
+			default:
+			}
+		}()
+
+	case CmdSend:
+		go func() {
+			if err := s.wac.Send(ctx, cmd.JID, cmd.Text); err != nil {
+				log.Printf("ipc: send to %s: %v", cmd.JID, err)
+			}
+		}()
+	}
+}
+
+func (s *Server) addClient(sc *serverConn) {
+	s.mu.Lock()
+	s.clients[sc] = struct{}{}
+	s.mu.Unlock()
+}
+
+func (s *Server) removeClient(sc *serverConn) {
+	s.mu.Lock()
+	delete(s.clients, sc)
+	s.mu.Unlock()
+}
+
+func convertChat(c whatsapp.Chat) Chat {
+	return Chat{
+		JID:           c.JID,
+		Name:          c.Name,
+		LastMessage:   c.LastMessage,
+		LastMessageAt: c.LastMessageAt,
+		UnreadCount:   c.UnreadCount,
+	}
+}
+
+func convertMessage(m whatsapp.Message) Message {
+	return Message{
+		ID:         m.ID,
+		ChatJID:    m.ChatJID,
+		Sender:     m.Sender,
+		SenderName: m.SenderName,
+		Content:    m.Content,
+		Timestamp:  m.Timestamp,
+		IsFromMe:   m.IsFromMe,
+		QuotedID:   m.QuotedID,
+	}
+}
+
+// convertEvent maps whatsapp.Event to ipc.Event.
+func convertEvent(raw whatsapp.Event) *Event {
+	switch e := raw.(type) {
+	case whatsapp.MessageEvent:
+		m := convertMessage(e.Message)
+		return &Event{Type: EvtMessage, Message: &m}
+	case whatsapp.ChatUpdatedEvent:
+		c := convertChat(e.Chat)
+		return &Event{Type: EvtChatUpdated, Chat: &c}
+	case whatsapp.ChatsLoadedEvent:
+		ipcChats := make([]Chat, len(e.Chats))
+		for i, c := range e.Chats {
+			ipcChats[i] = convertChat(c)
+		}
+		return &Event{Type: EvtChatsLoaded, Chats: ipcChats}
+	default:
+		return nil
+	}
+}

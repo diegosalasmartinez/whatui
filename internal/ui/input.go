@@ -6,9 +6,8 @@ import (
 )
 
 type inputBox struct {
-	ta     textarea.Model
-	height int
-	width  int
+	ta    textarea.Model
+	width int
 }
 
 func newInputBox() inputBox {

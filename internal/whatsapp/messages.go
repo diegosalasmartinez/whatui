@@ -13,13 +13,14 @@ import (
 
 // Message is the app-level representation of a WhatsApp message.
 type Message struct {
-	ID        string
-	ChatJID   string
-	Sender    string
-	Content   string
-	Timestamp time.Time
-	IsFromMe  bool
-	QuotedID  string // non-empty if this is a reply
+	ID         string
+	ChatJID    string
+	Sender     string
+	SenderName string // display name, e.g. "Mamá" or "Diego"
+	Content    string
+	Timestamp  time.Time
+	IsFromMe   bool
+	QuotedID   string // non-empty if this is a reply
 }
 
 // Send sends a plain-text message to a JID (e.g. "1234567890@s.whatsapp.net").
@@ -59,13 +60,19 @@ func messageFromEvent(evt *events.Message) Message {
 		}
 	}
 
+	senderName := evt.Info.PushName
+	if evt.Info.IsFromMe {
+		senderName = "You"
+	}
+
 	return Message{
-		ID:        evt.Info.ID,
-		ChatJID:   evt.Info.Chat.String(),
-		Sender:    evt.Info.Sender.String(),
-		Content:   content,
-		Timestamp: evt.Info.Timestamp,
-		IsFromMe:  evt.Info.IsFromMe,
-		QuotedID:  quotedID,
+		ID:         evt.Info.ID,
+		ChatJID:    evt.Info.Chat.String(),
+		Sender:     evt.Info.Sender.String(),
+		SenderName: senderName,
+		Content:    content,
+		Timestamp:  evt.Info.Timestamp,
+		IsFromMe:   evt.Info.IsFromMe,
+		QuotedID:   quotedID,
 	}
 }

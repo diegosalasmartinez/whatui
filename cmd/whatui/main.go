@@ -1,14 +1,13 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"os"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/diegosalas/whatui/internal/ipc"
 	"github.com/diegosalas/whatui/internal/ui"
-	"github.com/diegosalas/whatui/internal/whatsapp"
 )
 
 func main() {
@@ -20,22 +19,14 @@ func main() {
 	defer f.Close()
 	log.SetOutput(f)
 	log.SetFlags(log.Ltime | log.Lshortfile)
-	log.Println("starting whatui")
 
-	client, err := whatsapp.NewClient()
+	client, err := ipc.Dial()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to create whatsapp client: %v\n", err)
+		fmt.Fprintf(os.Stderr, "cannot connect to daemon: %v\n", err)
+		fmt.Fprintf(os.Stderr, "start the daemon first with: whatuid\n")
 		os.Exit(1)
 	}
-	defer client.Disconnect()
-
-	if err := client.Connect(); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to connect: %v\n", err)
-		os.Exit(1)
-	}
-
-	// Load persisted chats before starting the UI.
-	go client.LoadChats(context.Background())
+	defer client.Close()
 
 	p := tea.NewProgram(ui.NewApp(client), tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {

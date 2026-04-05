@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -40,6 +41,7 @@ func (s *store) migrate() error {
 			id          TEXT,
 			chat_jid    TEXT NOT NULL,
 			sender      TEXT NOT NULL,
+			sender_name TEXT NOT NULL DEFAULT '',
 			content     TEXT NOT NULL,
 			timestamp   INTEGER NOT NULL,
 			is_from_me  INTEGER NOT NULL,
@@ -48,13 +50,43 @@ func (s *store) migrate() error {
 		);
 		CREATE INDEX IF NOT EXISTS messages_chat_jid ON messages(chat_jid, timestamp);
 	`)
-	return err
+	if err != nil {
+		return err
+	}
+	// Migrate: add sender_name if upgrading from older schema.
+	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN sender_name TEXT NOT NULL DEFAULT ''`)
+	return nil
 }
 
 func (s *store) close() { s.db.Close() }
 
+// skipJID returns true for JIDs that should never be stored or displayed:
+// WhatsApp status broadcasts and newsletter channels (diffusion groups).
+func skipJID(jid string) bool {
+	return jid == "status@broadcast" || strings.HasSuffix(jid, "@newsletter")
+}
+
+// SaveChat upserts a chat record without requiring a message.
+func (s *store) SaveChat(ctx context.Context, chat Chat) error {
+	if skipJID(chat.JID) {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO chats (jid, name, last_message, last_message_at, unread_count)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(jid) DO UPDATE SET
+			name         = CASE WHEN excluded.name != '' THEN excluded.name ELSE chats.name END,
+			unread_count = excluded.unread_count`,
+		chat.JID, chat.Name, chat.LastMessage, chat.LastMessageAt.Unix(), chat.UnreadCount,
+	)
+	return err
+}
+
 // SaveMessage inserts or ignores a message, then upserts the parent chat.
 func (s *store) SaveMessage(ctx context.Context, msg Message, chatName string) error {
+	if skipJID(msg.ChatJID) {
+		return nil
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -62,9 +94,9 @@ func (s *store) SaveMessage(ctx context.Context, msg Message, chatName string) e
 	defer tx.Rollback()
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO messages (id, chat_jid, sender, content, timestamp, is_from_me, quoted_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		msg.ID, msg.ChatJID, msg.Sender, msg.Content,
+		INSERT OR IGNORE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		msg.ID, msg.ChatJID, msg.Sender, msg.SenderName, msg.Content,
 		msg.Timestamp.Unix(), boolToInt(msg.IsFromMe), msg.QuotedID,
 	)
 	if err != nil {
@@ -115,7 +147,7 @@ func (s *store) LoadChats(ctx context.Context) ([]Chat, error) {
 // LoadMessages returns messages for a chat ordered oldest-first.
 func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]Message, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, chat_jid, sender, content, timestamp, is_from_me, quoted_id
+		SELECT id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id
 		FROM messages
 		WHERE chat_jid = ?
 		ORDER BY timestamp ASC
@@ -130,7 +162,7 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 		var m Message
 		var ts int64
 		var fromMe int
-		if err := rows.Scan(&m.ID, &m.ChatJID, &m.Sender, &m.Content, &ts, &fromMe, &m.QuotedID); err != nil {
+		if err := rows.Scan(&m.ID, &m.ChatJID, &m.Sender, &m.SenderName, &m.Content, &ts, &fromMe, &m.QuotedID); err != nil {
 			return nil, err
 		}
 		m.Timestamp = time.Unix(ts, 0)
@@ -138,6 +170,44 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 		msgs = append(msgs, m)
 	}
 	return msgs, rows.Err()
+}
+
+// MergeChatJID moves all messages from fromJID into toJID and deletes the
+// fromJID chat. Used by CleanupLIDChats to consolidate LID-keyed duplicates.
+func (s *store) MergeChatJID(ctx context.Context, fromJID, toJID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// Copy messages that don't already exist under the target JID.
+	_, err = tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id)
+		SELECT id, ?, sender, sender_name, content, timestamp, is_from_me, quoted_id
+		FROM messages WHERE chat_jid = ?`, toJID, fromJID)
+	if err != nil {
+		return err
+	}
+
+	// Ensure the target chat row exists (upsert from source if missing).
+	_, err = tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO chats (jid, name, last_message, last_message_at, unread_count)
+		SELECT ?, name, last_message, last_message_at, unread_count FROM chats WHERE jid = ?`,
+		toJID, fromJID)
+	if err != nil {
+		return err
+	}
+
+	// Delete source messages and chat.
+	if _, err = tx.ExecContext(ctx, `DELETE FROM messages WHERE chat_jid = ?`, fromJID); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM chats WHERE jid = ?`, fromJID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
 }
 
 func boolToInt(b bool) int {

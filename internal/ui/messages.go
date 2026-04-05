@@ -4,21 +4,20 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/diegosalas/whatui/internal/whatsapp"
+	"github.com/diegosalas/whatui/internal/ipc"
+	"github.com/mattn/go-runewidth"
 )
 
 type messagePane struct {
-	messages []whatsapp.Message
-	offset   int // scroll offset from bottom
+	messages []ipc.Message
+	offset   int // lines scrolled up from the bottom
 	focused  bool
 	height   int
 	width    int
 }
 
 func (mp *messagePane) scrollUp() {
-	if mp.offset < len(mp.messages)-1 {
-		mp.offset++
-	}
+	mp.offset++ // view() clamps to valid range
 }
 
 func (mp *messagePane) scrollDown() {
@@ -27,69 +26,89 @@ func (mp *messagePane) scrollDown() {
 	}
 }
 
-func (mp *messagePane) top()    { mp.offset = len(mp.messages) - 1 }
+func (mp *messagePane) top() { mp.offset = 1 << 30 } // large sentinel; view() clamps to actual max
 func (mp *messagePane) bottom() { mp.offset = 0 }
 
-func (mp *messagePane) setMessages(msgs []whatsapp.Message) {
+func (mp *messagePane) setMessages(msgs []ipc.Message) {
 	mp.messages = msgs
-	mp.offset = 0 // auto-scroll to bottom on chat open
+	mp.offset = 0
 }
 
-func (mp *messagePane) appendMessage(msg whatsapp.Message) {
+func (mp *messagePane) appendMessage(msg ipc.Message) {
 	mp.messages = append(mp.messages, msg)
-	if mp.offset == 0 {
-		// stay at bottom
-	}
 }
 
 func (mp messagePane) view() string {
-	// Minimum to be drawable
 	if mp.width < 6 || mp.height < 4 {
 		return ""
 	}
 	innerHeight := mp.height - 2
 	innerWidth := mp.width - 4
 
-	// Collect rendered lines (newest last)
-	type line struct{ s string }
-	var rendered []line
+	// Render all messages into individual lines.
+	var rendered []string
 	for _, msg := range mp.messages {
 		ts := msg.Timestamp.Format("15:04")
-		sender := "You"
+		sender := msg.SenderName
+		if sender == "" {
+			sender = "You"
+		}
 		senderStyle := styleFromMe
 		if !msg.IsFromMe {
-			sender = msg.Sender
-			if idx := strings.Index(sender, "@"); idx != -1 {
-				sender = sender[:idx]
-			}
 			senderStyle = styleSender
 		}
 		header := fmt.Sprintf("%s  %s", senderStyle.Render(sender), styleMuted.Render(ts))
-		rendered = append(rendered, line{header})
-		// Word-wrap content
-		words := strings.Fields(msg.Content)
-		current := ""
-		for _, w := range words {
-			if len(current)+len(w)+1 > innerWidth {
-				rendered = append(rendered, line{current})
-				current = w
-			} else {
-				if current == "" {
-					current = w
+		rendered = append(rendered, header)
+
+		// Word-wrap content, preserving embedded newlines.
+		for _, para := range strings.Split(msg.Content, "\n") {
+			words := strings.Fields(para)
+			if len(words) == 0 {
+				rendered = append(rendered, "")
+				continue
+			}
+			current := ""
+			currentWidth := 0
+			for _, w := range words {
+				// Strip before display: prevents box chars (□) from standalone
+				// skin-tone modifiers or ZWJ combiners the terminal can't render.
+				display := runewidth.Truncate(stripZWJ(w), innerWidth, "")
+				ww := runewidth.StringWidth(display)
+				if currentWidth > 0 && currentWidth+1+ww > innerWidth {
+					rendered = append(rendered, current)
+					current = display
+					currentWidth = ww
+				} else if current == "" {
+					current = display
+					currentWidth = ww
 				} else {
-					current += " " + w
+					current += " " + display
+					currentWidth += 1 + ww
 				}
 			}
+			if current != "" {
+				rendered = append(rendered, current)
+			}
 		}
-		if current != "" {
-			rendered = append(rendered, line{current})
-		}
-		rendered = append(rendered, line{""}) // blank line between messages
+		rendered = append(rendered, "") // blank separator
 	}
 
-	// Apply scroll offset
 	total := len(rendered)
-	end := total - mp.offset
+
+	// Clamp offset so we can't scroll past the first line.
+	maxOffset := total - innerHeight
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	offset := mp.offset
+	if offset > maxOffset {
+		offset = maxOffset
+	}
+
+	end := total - offset
+	if end > total {
+		end = total
+	}
 	if end < 0 {
 		end = 0
 	}
@@ -101,7 +120,7 @@ func (mp messagePane) view() string {
 
 	lines := make([]string, innerHeight)
 	for i, l := range visible {
-		lines[i] = l.s
+		lines[i] = l
 	}
 
 	panel := stylePanel

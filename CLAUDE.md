@@ -1,0 +1,149 @@
+# CLAUDE.md — whatui
+
+## Project
+
+**whatui** is a terminal-based WhatsApp client in Go. Goal: scan a QR code and read/send WhatsApp messages from the terminal, like weechat or irssi but for WhatsApp.
+
+## Architecture
+
+Two binaries:
+- **`whatuid`** — daemon: maintains WhatsApp connection, saves all events to SQLite, runs via launchd
+- **`whatui`** — TUI: connects to daemon via Unix socket, loads DB instantly on open
+
+```
+cmd/
+  whatuid/main.go               # daemon entry point
+  whatui/main.go                # TUI entry point
+internal/
+  config/config.go              # TOML config loader (theme, keybinds)
+  ipc/
+    protocol.go                 # shared types: Command, Event, Chat, Message + constants
+    server.go                   # daemon side: listen on socket, fan-out events, dispatch commands
+    client.go                   # TUI side: dial socket, stream events, send commands
+  whatsapp/
+    client.go                   # whatsmeow wrapper: connect, send, load chats/messages
+    auth.go                     # QR code auth flow
+    events.go                   # event definitions + whatsmeow event → internal event
+    chats.go                    # Chat struct + history sync conversion
+    messages.go                 # Message struct + send
+    store.go                    # SQLite persistence (whatui-data.db)
+  ui/
+    app.go                      # root BubbleTea model + keybindings + layout
+    chatlist.go                 # left panel: chat list with unread badges
+    messages.go                 # right panel: message history
+    input.go                    # bottom input (bubbles/textarea)
+    statusbar.go                # mode + connection indicator
+    styles.go                   # lipgloss color palette and styles
+```
+
+## IPC Protocol
+
+Socket: `/tmp/whatui-daemon.sock` — newline-delimited JSON
+
+**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text)
+
+**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`
+
+The `ui` package imports only `ipc`, never `whatsapp`.
+
+## Key Types
+
+- `ipc.Chat` — JID, Name, LastMessage, LastMessageAt, UnreadCount
+- `ipc.Message` — ID, ChatJID, Sender, SenderName, Content, Timestamp, IsFromMe, QuotedID
+- `ipc.Event` — single struct, type discriminated by `Type` string field
+- `ipc.Command` — single struct, type discriminated by `Type` string field
+- `ui.App` — root BubbleTea model; holds chatList, msgPane, inputBox, statusBar, focus, width, height
+
+## Databases
+
+| File | Purpose |
+|------|---------|
+| `whatui.db` | whatsmeow device/session store (do not touch manually) |
+| `whatui-data.db` | app store: `chats` + `messages` tables |
+
+`messages` schema: `(id, chat_jid) PK, sender, sender_name, content, timestamp, is_from_me, quoted_id`
+`chats` schema: `jid PK, name, last_message, last_message_at, unread_count`
+
+## Keybindings (normal mode)
+
+| Key | Action |
+|-----|--------|
+| `h` / `l` | switch focus: chats ↔ messages |
+| `j` / `k` | move down/up in focused panel |
+| `enter` | load messages for selected chat |
+| `g` / `G` | top / bottom |
+| `i` | enter insert mode (compose) |
+| `q` / `:q` | quit |
+
+**Insert mode:** `esc` to cancel, `enter` to send.
+
+## Data Flow
+
+```
+Daemon startup:  NewClient → Connect (QR if needed) → ipc.Server.Listen
+Incoming msg:    whatsmeow event → handleEvent() → save to store → broadcast to TUI clients
+TUI startup:     ipc.Dial() → SendCommand(loadChats) → receives chatsLoaded event
+Chat open:       SendCommand(loadMessages) → receives messagesLoaded event
+Outgoing msg:    i + type + enter → SendCommand(send) → daemon → whatsmeow
+```
+
+## Rendering Notes
+
+**Emoji in terminal:** WhatsApp names and messages often contain ZWJ sequences (👨‍👩‍👧‍👦), skin-tone modifiers (👍🏼), and variation selectors. Most terminal emulators render these components separately, producing box characters (□) and wrong column widths that break panel layout.
+
+**Rule:** always pass WhatsApp text through `stripZWJ()` (defined in `internal/ui/chatlist.go`) before display or before measuring with `runewidth.StringWidth`. This strips the invisible combiners so the emoji display as their base form (👍 instead of 👍🏼) without corrupting the layout.
+
+## Build & Run
+
+```bash
+# Daemon (keep running, manages WhatsApp connection)
+go build -o whatuid ./cmd/whatuid/
+./whatuid
+
+# TUI (open/close freely)
+go run ./cmd/whatui/
+```
+
+## Development Commands (aliases in ~/.zshrc)
+
+```bash
+whatuid-restart   # rebuild daemon binary + restart launchd service
+whatuid-logs      # tail -f whatuid.log
+```
+
+## launchd Service
+
+Plist: `~/Library/LaunchAgents/com.diegosalas.whatuid.plist`
+- Auto-starts on login
+- Auto-restarts on crash (`KeepAlive: true`)
+- Logs to `whatuid.log`
+
+```bash
+launchctl load   ~/Library/LaunchAgents/com.diegosalas.whatuid.plist   # start
+launchctl unload ~/Library/LaunchAgents/com.diegosalas.whatuid.plist   # stop
+launchctl list | grep whatuid                                           # check
+```
+
+## Dependencies
+
+- `go.mau.fi/whatsmeow` — WhatsApp multi-device protocol
+- `charmbracelet/bubbletea` — TUI framework (Elm architecture)
+- `charmbracelet/lipgloss` — terminal styling
+- `charmbracelet/bubbles` — textarea widget
+- `mattn/go-sqlite3` — SQLite driver (requires CGO)
+- `mdp/qrterminal/v3` — QR code rendering
+- `BurntSushi/toml` — config parsing
+
+## Current State
+
+**Working:** QR auth, real-time message receive, send plain text, chat list with unread badges, message history (last 200), vi navigation, SQLite persistence, display names (SenderName), daemon+TUI split via Unix socket IPC.
+
+**Not yet implemented:**
+- Theme switching (config field exists, styles not wired)
+- Keybind config override (field exists, not wired)
+- Media messages (images, stickers, audio, etc.)
+- Group member info
+- Read receipts / typing indicators
+- Message reactions
+- Search
+- Custom actions / hooks on message patterns (extension point is `ipc/server.go dispatch()`)

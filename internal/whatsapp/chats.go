@@ -7,6 +7,43 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
+// messagesFromHistorySync extracts text messages from a conversation's history payload.
+func messagesFromHistorySync(chatJID string, histMsgs []*waHistorySync.HistorySyncMsg) []Message {
+	if chatJID == "status@broadcast" {
+		return nil
+	}
+	msgs := make([]Message, 0, len(histMsgs))
+	for _, hm := range histMsgs {
+		webMsg := hm.GetMessage()
+		if webMsg == nil {
+			continue
+		}
+		content := extractText(webMsg.GetMessage())
+		if content == "" {
+			continue // skip media, stickers, etc.
+		}
+		fromMe := webMsg.GetKey().GetFromMe()
+		senderName := webMsg.GetPushName()
+		if fromMe {
+			senderName = "You"
+		}
+		sender := webMsg.GetKey().GetParticipant()
+		if sender == "" {
+			sender = chatJID
+		}
+		msgs = append(msgs, Message{
+			ID:         webMsg.GetKey().GetID(),
+			ChatJID:    chatJID,
+			Sender:     sender,
+			SenderName: senderName,
+			Content:    content,
+			Timestamp:  time.Unix(int64(webMsg.GetMessageTimestamp()), 0),
+			IsFromMe:   fromMe,
+		})
+	}
+	return msgs
+}
+
 // Chat is the app-level representation of a WhatsApp conversation.
 type Chat struct {
 	JID           string

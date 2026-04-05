@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"fmt"
+	"log"
 	"sync"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -58,6 +59,11 @@ func (c *Client) LoadChats(ctx context.Context) {
 	}
 }
 
+// LoadChatsSync returns persisted chats directly without firing an event.
+func (c *Client) LoadChatsSync(ctx context.Context) ([]Chat, error) {
+	return c.store.LoadChats(ctx)
+}
+
 // LoadMessages loads persisted messages for a chat from the local store.
 func (c *Client) LoadMessages(ctx context.Context, chatJID string) ([]Message, error) {
 	return c.store.LoadMessages(ctx, chatJID, 200)
@@ -75,6 +81,45 @@ func (c *Client) Disconnect() {
 // Events returns the channel that receives all incoming WhatsApp events.
 func (c *Client) Events() <-chan Event {
 	return c.eventsCh
+}
+
+// normalizeJID converts a LID (privacy-alias JID) to its canonical phone JID.
+// WhatsApp assigns LIDs like 110187537018978@lid as aliases for contacts.
+// Without normalization the same person appears as two separate chats — one
+// from HistorySync (LID) and one from real-time messages (phone JID).
+// Returns the original JID unchanged if no phone mapping is found.
+func (c *Client) normalizeJID(ctx context.Context, jid types.JID) types.JID {
+	if jid.Server == types.HiddenUserServer {
+		if pn, err := c.wac.Store.LIDs.GetPNForLID(ctx, jid); err == nil && !pn.IsEmpty() {
+			return pn
+		}
+	}
+	return jid
+}
+
+// CleanupLIDChats merges any existing @lid chats in the DB into their
+// canonical phone-JID counterparts. Called once at daemon startup to fix
+// data that was saved before LID normalization was applied to HistorySync.
+func (c *Client) CleanupLIDChats(ctx context.Context) {
+	chats, err := c.store.LoadChats(ctx)
+	if err != nil {
+		log.Printf("cleanup LID chats: load: %v", err)
+		return
+	}
+	for _, chat := range chats {
+		jid, err := types.ParseJID(chat.JID)
+		if err != nil || jid.Server != types.HiddenUserServer {
+			continue
+		}
+		phoneJID := c.normalizeJID(ctx, jid)
+		if phoneJID.String() == jid.String() {
+			continue // couldn't resolve — leave as-is
+		}
+		log.Printf("cleanup: merging LID chat %s → %s (%s)", chat.JID, phoneJID.String(), chat.Name)
+		if err := c.store.MergeChatJID(ctx, chat.JID, phoneJID.String()); err != nil {
+			log.Printf("cleanup: merge %s: %v", chat.JID, err)
+		}
+	}
 }
 
 // WAC exposes the underlying whatsmeow client for operations that need it directly.

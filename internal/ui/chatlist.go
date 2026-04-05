@@ -4,11 +4,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/diegosalas/whatui/internal/whatsapp"
+	"github.com/diegosalas/whatui/internal/ipc"
+	"github.com/mattn/go-runewidth"
 )
 
 type chatList struct {
-	chats   []whatsapp.Chat
+	chats   []ipc.Chat
 	cursor  int
 	focused bool
 	height  int
@@ -41,52 +42,95 @@ func (cl *chatList) bottom() {
 	}
 }
 
+// stripZWJ sanitizes a string for terminal display by removing Unicode
+// combiners that most terminal emulators cannot render as combined glyphs.
+//
+// The problem: WhatsApp names and messages often contain:
+//   - ZWJ sequences: e.g. 👨‍👩‍👧‍👦 is 👨+ZWJ+👩+ZWJ+👧+ZWJ+👦 (U+200D joins them).
+//     Terminals that don't support ZWJ render each component separately,
+//     producing unexpected widths and layout overflow.
+//   - Skin-tone modifiers: e.g. 👍🏼 is 👍 + U+1F3FC. Terminals that don't
+//     combine them display the modifier as a standalone box character (□).
+//   - Variation selectors: change the presentation of the preceding glyph;
+//     unsupported terminals may render them as extra chars.
+//
+// The fix: strip all these invisible combiners before display and before any
+// width measurement with runewidth.StringWidth. The trade-off is that emoji
+// lose their skin tone and family combinations, which is acceptable because
+// the terminal can't display them correctly anyway.
+//
+// This is a package-level helper — use it in every ui file whenever text from
+// WhatsApp (chat names, sender names, message content) is rendered or measured.
+func stripZWJ(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == 0x200D: // zero width joiner
+		case r == 0xFE0E, r == 0xFE0F: // variation selectors
+		case r >= 0x1F3FB && r <= 0x1F3FF: // skin-tone modifiers
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 func (cl chatList) view() string {
-	// Minimum to be drawable
 	if cl.width < 6 || cl.height < 4 {
 		return ""
 	}
-	var sb strings.Builder
-	innerHeight := cl.height - 2 // subtract border rows
-	innerWidth := cl.width - 4   // subtract border + padding
+	innerHeight := cl.height - 2
+	// border(2) + styleChatItem padding(2) = 4
+	nameWidth := cl.width - 4
 
-	// Determine visible window
-	start := 0
-	if cl.cursor >= innerHeight {
-		start = cl.cursor - innerHeight + 1
+	// Keep cursor vertically centered.
+	start := cl.cursor - innerHeight/2
+	if start < 0 {
+		start = 0
 	}
 	end := start + innerHeight
 	if end > len(cl.chats) {
 		end = len(cl.chats)
+		start = end - innerHeight
+		if start < 0 {
+			start = 0
+		}
 	}
 
 	lines := make([]string, 0, innerHeight)
 	for i := start; i < end; i++ {
 		chat := cl.chats[i]
-		name := chat.Name
-		if len(name) > innerWidth-4 {
-			name = name[:innerWidth-4]
-		}
+
 		badge := ""
+		badgeW := 0
 		if chat.UnreadCount > 0 {
 			badge = styleUnreadBadge.Render(fmt.Sprintf(" %d", chat.UnreadCount))
+			badgeW = 1 + len(fmt.Sprintf("%d", chat.UnreadCount))
 		}
-		line := fmt.Sprintf("%-*s%s", innerWidth-4, name, badge)
+
+		available := nameWidth - badgeW
+		// Strip before truncation so the width budget is measured correctly.
+		clean := stripZWJ(chat.Name)
+		name := runewidth.Truncate(clean, available, "")
+		pad := available - runewidth.StringWidth(name)
+		if pad < 0 {
+			pad = 0
+		}
+		line := name + strings.Repeat(" ", pad) + badge
+
 		if i == cl.cursor {
 			lines = append(lines, styleChatSelected.Render(line))
 		} else {
 			lines = append(lines, styleChatItem.Render(line))
 		}
 	}
-	// Pad remaining lines
 	for len(lines) < innerHeight {
 		lines = append(lines, "")
 	}
-	sb.WriteString(strings.Join(lines, "\n"))
 
 	panel := stylePanel
 	if cl.focused {
 		panel = stylePanelFocused
 	}
-	return panel.Width(cl.width - 2).Height(cl.height - 2).Render(sb.String())
+	return panel.Width(cl.width - 2).Height(cl.height - 2).Render(strings.Join(lines, "\n"))
 }

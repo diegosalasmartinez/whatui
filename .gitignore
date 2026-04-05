@@ -4,4 +4,7 @@ whatui.db-wal
 whatui-data.db
 *.png
 whatui.log
-whatui   # compiled binary
+whatuid.log
+# compiled binaries
+whatui
+whatuid

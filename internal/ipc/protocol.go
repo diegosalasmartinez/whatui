@@ -1,0 +1,60 @@
+package ipc
+
+import "time"
+
+// SocketPath is the well-known Unix domain socket location.
+const SocketPath = "/tmp/whatui-daemon.sock"
+
+// ---- Shared data types ----
+
+type Chat struct {
+	JID           string    `json:"jid"`
+	Name          string    `json:"name"`
+	LastMessage   string    `json:"lastMessage"`
+	LastMessageAt time.Time `json:"lastMessageAt"`
+	UnreadCount   int       `json:"unreadCount"`
+}
+
+type Message struct {
+	ID         string    `json:"id"`
+	ChatJID    string    `json:"chatJID"`
+	Sender     string    `json:"sender"`
+	SenderName string    `json:"senderName"`
+	Content    string    `json:"content"`
+	Timestamp  time.Time `json:"timestamp"`
+	IsFromMe   bool      `json:"isFromMe"`
+	QuotedID   string    `json:"quotedID"`
+}
+
+// ---- Commands: TUI → Daemon ----
+
+type Command struct {
+	Type    string `json:"type"`
+	ChatJID string `json:"chatJID,omitempty"`
+	JID     string `json:"jid,omitempty"`
+	Text    string `json:"text,omitempty"`
+}
+
+const (
+	CmdLoadChats    = "loadChats"
+	CmdLoadMessages = "loadMessages"
+	CmdSend         = "send"
+)
+
+// ---- Events: Daemon → TUI ----
+
+type Event struct {
+	Type     string    `json:"type"`
+	Chats    []Chat    `json:"chats,omitempty"`
+	Messages []Message `json:"messages,omitempty"`
+	Message  *Message  `json:"message,omitempty"`
+	Chat     *Chat     `json:"chat,omitempty"`
+	ChatJID  string    `json:"chatJID,omitempty"`
+}
+
+const (
+	EvtChatsLoaded    = "chatsLoaded"
+	EvtMessagesLoaded = "messagesLoaded"
+	EvtMessage        = "message"
+	EvtChatUpdated    = "chatUpdated"
+)
