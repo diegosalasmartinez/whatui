@@ -146,12 +146,19 @@ func (s *store) LoadChats(ctx context.Context) ([]Chat, error) {
 
 // LoadMessages returns messages for a chat ordered oldest-first.
 func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]Message, error) {
+	// Fetch the NEWEST `limit` rows (DESC), then re-sort ASC so the pane
+	// renders oldest-at-top. Without the subquery, ASC LIMIT would return
+	// the oldest messages and recent history would never be visible.
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id
-		FROM messages
-		WHERE chat_jid = ?
-		ORDER BY timestamp ASC
-		LIMIT ?`, chatJID, limit)
+		FROM (
+			SELECT id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id
+			FROM messages
+			WHERE chat_jid = ?
+			ORDER BY timestamp DESC
+			LIMIT ?
+		)
+		ORDER BY timestamp ASC`, chatJID, limit)
 	if err != nil {
 		return nil, err
 	}

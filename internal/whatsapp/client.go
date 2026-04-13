@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"go.mau.fi/whatsmeow"
@@ -19,6 +20,7 @@ type Client struct {
 	eventsCh  chan Event
 	store     *store
 	nameCache sync.Map // types.JID.String() → string
+	sentIDs   sync.Map // message ID → struct{}: IDs we sent, to suppress WhatsApp echo
 }
 
 func NewClient() (*Client, error) {
@@ -120,6 +122,27 @@ func (c *Client) CleanupLIDChats(ctx context.Context) {
 			log.Printf("cleanup: merge %s: %v", chat.JID, err)
 		}
 	}
+}
+
+// MarkSent records a message ID we sent so the incoming WhatsApp echo can be suppressed.
+// The record auto-expires after 30 s — enough time for the echo to arrive.
+func (c *Client) MarkSent(id string) {
+	c.sentIDs.Store(id, struct{}{})
+	go func() {
+		time.Sleep(30 * time.Second)
+		c.sentIDs.Delete(id)
+	}()
+}
+
+func (c *Client) wasSentByUs(id string) bool {
+	_, ok := c.sentIDs.Load(id)
+	return ok
+}
+
+// SaveSentMessage persists a message we sent to the local store.
+// Passes "" as the chat name so the existing chat name is preserved.
+func (c *Client) SaveSentMessage(ctx context.Context, msg Message) error {
+	return c.store.SaveMessage(ctx, msg, "")
 }
 
 // WAC exposes the underlying whatsmeow client for operations that need it directly.

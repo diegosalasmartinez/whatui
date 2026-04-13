@@ -49,7 +49,10 @@ func (mp messagePane) view() string {
 	var rendered []string
 	for _, msg := range mp.messages {
 		ts := msg.Timestamp.Format("15:04")
-		sender := msg.SenderName
+		// Strip ZWJ sequences and skin-tone modifiers, then truncate to fit.
+		// Long sender names with emoji ZWJ sequences overflow the panel header
+		// and corrupt the layout (same issue as chat list names).
+		sender := runewidth.Truncate(stripZWJ(msg.SenderName), innerWidth-9, "")
 		if sender == "" {
 			sender = "You"
 		}
@@ -90,7 +93,7 @@ func (mp messagePane) view() string {
 				rendered = append(rendered, current)
 			}
 		}
-		rendered = append(rendered, "") // blank separator
+		rendered = append(rendered, "") // blank line between messages
 	}
 
 	total := len(rendered)
@@ -127,5 +130,9 @@ func (mp messagePane) view() string {
 	if mp.focused {
 		panel = stylePanelFocused
 	}
-	return panel.Width(mp.width - 2).Height(mp.height - 2).Render(strings.Join(lines, "\n"))
+	// Width(mp.width-2): with Padding(0,1), lipgloss computes wrapAt = Width - 2.
+	// Using mp.width-2 makes wrapAt = mp.width-4 = innerWidth, so our pre-wrapped
+	// lines never get double-wrapped by lipgloss (which was causing stray fragment
+	// lines in chats with long messages). Total rendered width = Width + border(2) = mp.width.
+	return panel.Width(mp.width - 2).Height(mp.height - 2).Padding(0, 1).Render(strings.Join(lines, "\n"))
 }

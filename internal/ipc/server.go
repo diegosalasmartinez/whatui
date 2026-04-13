@@ -162,8 +162,28 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 
 	case CmdSend:
 		go func() {
-			if err := s.wac.Send(ctx, cmd.JID, cmd.Text); err != nil {
+			msg, err := s.wac.Send(ctx, cmd.JID, cmd.Text)
+			if err != nil {
 				log.Printf("ipc: send to %s: %v", cmd.JID, err)
+				return
+			}
+			s.wac.MarkSent(msg.ID)
+			if err := s.wac.SaveSentMessage(ctx, msg); err != nil {
+				log.Printf("ipc: save sent message: %v", err)
+			}
+			m := convertMessage(msg)
+			chat := Chat{
+				JID:           msg.ChatJID,
+				LastMessage:   msg.Content,
+				LastMessageAt: msg.Timestamp,
+			}
+			select {
+			case sc.sendCh <- Event{Type: EvtMessage, Message: &m}:
+			default:
+			}
+			select {
+			case sc.sendCh <- Event{Type: EvtChatUpdated, Chat: &chat}:
+			default:
 			}
 		}()
 	}

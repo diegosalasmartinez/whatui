@@ -93,6 +93,11 @@ Outgoing msg:    i + type + enter → SendCommand(send) → daemon → whatsmeow
 
 **Rule:** always pass WhatsApp text through `stripZWJ()` (defined in `internal/ui/chatlist.go`) before display or before measuring with `runewidth.StringWidth`. This strips the invisible combiners so the emoji display as their base form (👍 instead of 👍🏼) without corrupting the layout.
 
+**All three places this applies in the UI — every one must use `stripZWJ` + `runewidth.Truncate`:**
+1. Chat list names — `chatlist.go` `view()`
+2. Message content words — `messages.go` `view()` word-wrap loop
+3. Message header sender names — `messages.go` `view()` header line
+
 ## Build & Run
 
 ```bash

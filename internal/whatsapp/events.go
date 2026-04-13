@@ -33,17 +33,65 @@ type ChatUpdatedEvent struct {
 
 func (ChatUpdatedEvent) isEvent() {}
 
+// msgType returns a short string describing the kind of WhatsApp message,
+// used for logging when a message has no displayable text.
+func msgType(v *events.Message) string {
+	m := v.Message
+	if m == nil {
+		return "nil"
+	}
+	switch {
+	case m.GetConversation() != "":
+		return "text"
+	case m.GetExtendedTextMessage() != nil:
+		return "extended_text"
+	case m.GetImageMessage() != nil:
+		return "image"
+	case m.GetVideoMessage() != nil:
+		return "video"
+	case m.GetAudioMessage() != nil:
+		return "audio"
+	case m.GetStickerMessage() != nil:
+		return "sticker"
+	case m.GetDocumentMessage() != nil:
+		return "document"
+	case m.GetReactionMessage() != nil:
+		return "reaction"
+	case m.GetContactMessage() != nil:
+		return "contact"
+	case m.GetLocationMessage() != nil:
+		return "location"
+	case m.GetProtocolMessage() != nil:
+		return "protocol"
+	default:
+		return "unknown"
+	}
+}
+
 // handleEvent is registered with whatsmeow and pipes relevant events into
 // the channel. Keep this non-blocking — drop if the channel is full.
 func (c *Client) handleEvent(raw interface{}) {
 	switch v := raw.(type) {
 	case *events.Message:
+		rawJID := v.Info.Chat.String()
+
 		if v.SourceWebMsg != nil {
-			return // history messages are handled via HistorySync bulk event
+			log.Printf("[msg] skip jid=%s id=%s reason=history_sync", rawJID, v.Info.ID)
+			return
 		}
+
 		msg := messageFromEvent(v)
 		if msg.Content == "" {
-			return // skip media, stickers, reactions — nothing to display
+			log.Printf("[msg] skip jid=%s id=%s from=%s(%s) reason=no_text type=%s",
+				rawJID, v.Info.ID, v.Info.Sender.User, v.Info.PushName, msgType(v))
+			return
+		}
+
+		// Suppress the echo WhatsApp sends back for messages we just sent.
+		// The IPC server already saved the message and notified the TUI.
+		if c.wasSentByUs(msg.ID) {
+			log.Printf("[msg] skip jid=%s id=%s reason=echo_suppressed", rawJID, v.Info.ID)
+			return
 		}
 
 		// Normalize LID JIDs to phone JIDs so the same contact doesn't appear twice.
@@ -51,7 +99,8 @@ func (c *Client) handleEvent(raw interface{}) {
 		msg.ChatJID = chatJID.String()
 
 		name := c.nameForJID(chatJID, v.Info.PushName)
-		log.Printf("message from %s (%s): %q", msg.ChatJID, name, msg.Content)
+		log.Printf("[msg] recv jid=%s name=%q from=%s(%s) content=%q",
+			msg.ChatJID, name, v.Info.Sender.User, v.Info.PushName, msg.Content)
 
 		// Persist to local store.
 		if err := c.store.SaveMessage(context.Background(), msg, name); err != nil {

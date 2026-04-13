@@ -3,6 +3,7 @@ package ui
 import (
 	"log"
 	"sort"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -25,6 +26,8 @@ type messagesLoaded struct {
 }
 type unknownEvent struct{}
 type daemonDisconnected struct{}
+type reconnectFailed struct{}
+type daemonReconnected struct{ client *ipc.Client }
 
 func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 	return func() tea.Msg {
@@ -107,6 +110,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case msgReceived:
 		if msg.msg.ChatJID == a.chatList.selectedJID() {
 			a.msgPane.appendMessage(msg.msg)
+			a.msgPane.bottom()
 		}
 		return a, waitForEvent(a.client.Events())
 
@@ -124,9 +128,28 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, waitForEvent(a.client.Events())
 
 	case daemonDisconnected:
-		log.Println("ui: daemon disconnected")
+		log.Println("ui: daemon disconnected, reconnecting...")
 		a.statusBar.connected = false
-		return a, nil
+		return a, reconnectCmd()
+
+	case reconnectFailed:
+		return a, reconnectCmd()
+
+	case daemonReconnected:
+		log.Println("ui: daemon reconnected")
+		a.client = msg.client
+		a.statusBar.connected = true
+		cmds := []tea.Cmd{
+			waitForEvent(a.client.Events()),
+			func() tea.Msg {
+				_ = a.client.SendCommand(ipc.Command{Type: ipc.CmdLoadChats})
+				return nil
+			},
+		}
+		if jid := a.chatList.selectedJID(); jid != "" {
+			cmds = append(cmds, sendLoadMessages(a.client, jid))
+		}
+		return a, tea.Batch(cmds...)
 
 	case tea.KeyMsg:
 		return a.handleKey(msg)
@@ -213,6 +236,19 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
+// reconnectCmd waits 2 seconds then tries to re-dial the daemon.
+// Returns daemonReconnected on success, reconnectFailed to retry again.
+func reconnectCmd() tea.Cmd {
+	return func() tea.Msg {
+		time.Sleep(2 * time.Second)
+		client, err := ipc.Dial()
+		if err != nil {
+			return reconnectFailed{}
+		}
+		return daemonReconnected{client: client}
+	}
+}
+
 // sendLoadMessages sends a loadMessages command to the daemon.
 // The response arrives asynchronously via the event channel.
 func sendLoadMessages(client *ipc.Client, chatJID string) tea.Cmd {
@@ -233,6 +269,10 @@ func (a *App) upsertChat(chat ipc.Chat) {
 	found := false
 	for i, c := range a.chatList.chats {
 		if c.JID == chat.JID {
+			// Preserve the existing name if the update doesn't carry one.
+			if chat.Name == "" {
+				chat.Name = c.Name
+			}
 			a.chatList.chats[i] = chat
 			found = true
 			break

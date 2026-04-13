@@ -23,16 +23,28 @@ type Message struct {
 	QuotedID   string // non-empty if this is a reply
 }
 
-// Send sends a plain-text message to a JID (e.g. "1234567890@s.whatsapp.net").
-func (c *Client) Send(ctx context.Context, jid, text string) error {
+// Send sends a plain-text message and returns the saved Message with the real
+// ID and timestamp assigned by WhatsApp.
+func (c *Client) Send(ctx context.Context, jid, text string) (Message, error) {
 	recipient, err := types.ParseJID(jid)
 	if err != nil {
-		return fmt.Errorf("parse jid: %w", err)
+		return Message{}, fmt.Errorf("parse jid: %w", err)
 	}
-	_, err = c.wac.SendMessage(ctx, recipient, &waE2E.Message{
+	resp, err := c.wac.SendMessage(ctx, recipient, &waE2E.Message{
 		Conversation: proto.String(text),
 	})
-	return err
+	if err != nil {
+		return Message{}, err
+	}
+	return Message{
+		ID:         resp.ID,
+		ChatJID:    jid,
+		Sender:     c.wac.Store.ID.String(),
+		SenderName: "You",
+		Content:    text,
+		Timestamp:  resp.Timestamp,
+		IsFromMe:   true,
+	}, nil
 }
 
 // extractText pulls plain text from a waE2E.Message, covering the common cases.
