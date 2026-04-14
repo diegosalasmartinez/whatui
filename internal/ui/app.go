@@ -53,14 +53,15 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 
 // Root Bubble Tea model.
 type App struct {
-	client    *ipc.Client
-	chatList  chatList
-	msgPane   messagePane
-	inputBox  inputBox
-	statusBar statusBar
-	focus     panel
-	width     int
-	height    int
+	client        *ipc.Client
+	chatList      chatList
+	msgPane       messagePane
+	inputBox      inputBox
+	statusBar     statusBar
+	focus         panel
+	activeChatJID string // JID of the chat currently loaded in the messages pane
+	width         int
+	height        int
 }
 
 func NewApp(client *ipc.Client) App {
@@ -108,7 +109,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Batch(cmds...)
 
 	case msgReceived:
-		if msg.msg.ChatJID == a.chatList.selectedJID() {
+		if msg.msg.ChatJID == a.activeChatJID {
 			a.msgPane.appendMessage(msg.msg)
 			a.msgPane.bottom()
 		}
@@ -119,9 +120,8 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, waitForEvent(a.client.Events())
 
 	case messagesLoaded:
-		if msg.chatJID == a.chatList.selectedJID() {
-			a.msgPane.setMessages(msg.messages)
-		}
+		a.msgPane.setMessages(msg.messages)
+		a.activeChatJID = msg.chatJID
 		return a, waitForEvent(a.client.Events())
 
 	case unknownEvent:
@@ -173,8 +173,8 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, nil
 		case "enter":
 			text := a.inputBox.value()
-			if text != "" && a.chatList.selectedJID() != "" {
-				jid := a.chatList.selectedJID()
+			if text != "" && a.activeChatJID != "" {
+				jid := a.activeChatJID
 				go func() {
 					_ = a.client.SendCommand(ipc.Command{Type: ipc.CmdSend, JID: jid, Text: text})
 				}()

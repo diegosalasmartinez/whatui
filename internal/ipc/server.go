@@ -213,14 +213,16 @@ func convertChat(c whatsapp.Chat) Chat {
 
 func convertMessage(m whatsapp.Message) Message {
 	return Message{
-		ID:         m.ID,
-		ChatJID:    m.ChatJID,
-		Sender:     m.Sender,
-		SenderName: m.SenderName,
-		Content:    m.Content,
-		Timestamp:  m.Timestamp,
-		IsFromMe:   m.IsFromMe,
-		QuotedID:   m.QuotedID,
+		ID:            m.ID,
+		ChatJID:       m.ChatJID,
+		Sender:        m.Sender,
+		SenderName:    m.SenderName,
+		Content:       m.Content,
+		Timestamp:     m.Timestamp,
+		IsFromMe:      m.IsFromMe,
+		QuotedID:      m.QuotedID,
+		QuotedContent: m.QuotedContent,
+		QuotedSender:  m.QuotedSender,
 	}
 }
 

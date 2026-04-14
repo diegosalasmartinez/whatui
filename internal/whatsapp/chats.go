@@ -31,14 +31,18 @@ func messagesFromHistorySync(chatJID string, histMsgs []*waHistorySync.HistorySy
 		if sender == "" {
 			sender = chatJID
 		}
+		quotedID, quotedContent, quotedSender := extractQuote(webMsg.GetMessage())
 		msgs = append(msgs, Message{
-			ID:         webMsg.GetKey().GetID(),
-			ChatJID:    chatJID,
-			Sender:     sender,
-			SenderName: senderName,
-			Content:    content,
-			Timestamp:  time.Unix(int64(webMsg.GetMessageTimestamp()), 0),
-			IsFromMe:   fromMe,
+			ID:            webMsg.GetKey().GetID(),
+			ChatJID:       chatJID,
+			Sender:        sender,
+			SenderName:    senderName,
+			Content:       content,
+			Timestamp:     time.Unix(int64(webMsg.GetMessageTimestamp()), 0),
+			IsFromMe:      fromMe,
+			QuotedID:      quotedID,
+			QuotedContent: quotedContent,
+			QuotedSender:  quotedSender,
 		})
 	}
 	return msgs

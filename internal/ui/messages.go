@@ -63,6 +63,29 @@ func (mp messagePane) view() string {
 		header := fmt.Sprintf("%s  %s", senderStyle.Render(sender), styleMuted.Render(ts))
 		rendered = append(rendered, header)
 
+		// Quote block: one line showing the replied-to sender and a text preview.
+		if msg.QuotedContent != "" {
+			quoteName := runewidth.Truncate(stripZWJ(msg.QuotedSender), 20, "")
+			firstLine := msg.QuotedContent
+			if i := strings.IndexByte(msg.QuotedContent, '\n'); i >= 0 {
+				firstLine = msg.QuotedContent[:i]
+			}
+			available := innerWidth - 2 // subtract "▎ " prefix width
+			if quoteName != "" {
+				available -= runewidth.StringWidth(quoteName) + 2 // "name: "
+			}
+			if available < 4 {
+				available = 4
+			}
+			preview := runewidth.Truncate(stripZWJ(firstLine), available, "…")
+			quoteLine := "▎ "
+			if quoteName != "" {
+				quoteLine += quoteName + ": "
+			}
+			quoteLine += preview
+			rendered = append(rendered, styleMuted.Render(quoteLine))
+		}
+
 		// Word-wrap content, preserving embedded newlines.
 		for _, para := range strings.Split(msg.Content, "\n") {
 			words := strings.Fields(para)

@@ -16,14 +16,16 @@ type Chat struct {
 }
 
 type Message struct {
-	ID         string    `json:"id"`
-	ChatJID    string    `json:"chatJID"`
-	Sender     string    `json:"sender"`
-	SenderName string    `json:"senderName"`
-	Content    string    `json:"content"`
-	Timestamp  time.Time `json:"timestamp"`
-	IsFromMe   bool      `json:"isFromMe"`
-	QuotedID   string    `json:"quotedID"`
+	ID            string    `json:"id"`
+	ChatJID       string    `json:"chatJID"`
+	Sender        string    `json:"sender"`
+	SenderName    string    `json:"senderName"`
+	Content       string    `json:"content"`
+	Timestamp     time.Time `json:"timestamp"`
+	IsFromMe      bool      `json:"isFromMe"`
+	QuotedID      string    `json:"quotedID"`
+	QuotedContent string    `json:"quotedContent,omitempty"`
+	QuotedSender  string    `json:"quotedSender,omitempty"`
 }
 
 // ---- Commands: TUI → Daemon ----

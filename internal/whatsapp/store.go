@@ -38,14 +38,16 @@ func (s *store) migrate() error {
 		);
 
 		CREATE TABLE IF NOT EXISTS messages (
-			id          TEXT,
-			chat_jid    TEXT NOT NULL,
-			sender      TEXT NOT NULL,
-			sender_name TEXT NOT NULL DEFAULT '',
-			content     TEXT NOT NULL,
-			timestamp   INTEGER NOT NULL,
-			is_from_me  INTEGER NOT NULL,
-			quoted_id   TEXT NOT NULL DEFAULT '',
+			id             TEXT,
+			chat_jid       TEXT NOT NULL,
+			sender         TEXT NOT NULL,
+			sender_name    TEXT NOT NULL DEFAULT '',
+			content        TEXT NOT NULL,
+			timestamp      INTEGER NOT NULL,
+			is_from_me     INTEGER NOT NULL,
+			quoted_id      TEXT NOT NULL DEFAULT '',
+			quoted_content TEXT NOT NULL DEFAULT '',
+			quoted_sender  TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (id, chat_jid)
 		);
 		CREATE INDEX IF NOT EXISTS messages_chat_jid ON messages(chat_jid, timestamp);
@@ -53,8 +55,10 @@ func (s *store) migrate() error {
 	if err != nil {
 		return err
 	}
-	// Migrate: add sender_name if upgrading from older schema.
-	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN sender_name TEXT NOT NULL DEFAULT ''`)
+	// Migrate: add columns for older schemas.
+	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN sender_name    TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN quoted_content TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN quoted_sender  TEXT NOT NULL DEFAULT ''`)
 	return nil
 }
 
@@ -94,10 +98,11 @@ func (s *store) SaveMessage(ctx context.Context, msg Message, chatName string) e
 	defer tx.Rollback()
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT OR IGNORE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id, quoted_content, quoted_sender)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		msg.ID, msg.ChatJID, msg.Sender, msg.SenderName, msg.Content,
 		msg.Timestamp.Unix(), boolToInt(msg.IsFromMe), msg.QuotedID,
+		msg.QuotedContent, msg.QuotedSender,
 	)
 	if err != nil {
 		return err
@@ -147,18 +152,23 @@ func (s *store) LoadChats(ctx context.Context) ([]Chat, error) {
 // LoadMessages returns messages for a chat ordered oldest-first.
 func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]Message, error) {
 	// Fetch the NEWEST `limit` rows (DESC), then re-sort ASC so the pane
-	// renders oldest-at-top. Without the subquery, ASC LIMIT would return
-	// the oldest messages and recent history would never be visible.
+	// renders oldest-at-top. The LEFT JOIN fills quoted_content/quoted_sender
+	// from the sibling row for messages that were stored before those columns
+	// existed (quoted_id set but quoted_content empty).
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id
+		SELECT m.id, m.chat_jid, m.sender, m.sender_name, m.content, m.timestamp, m.is_from_me, m.quoted_id,
+		       CASE WHEN m.quoted_content != '' THEN m.quoted_content ELSE COALESCE(q.content, '') END,
+		       CASE WHEN m.quoted_sender  != '' THEN m.quoted_sender  ELSE COALESCE(q.sender_name, '') END
 		FROM (
-			SELECT id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id
+			SELECT id, chat_jid, sender, sender_name, content, timestamp, is_from_me,
+			       quoted_id, quoted_content, quoted_sender
 			FROM messages
 			WHERE chat_jid = ?
 			ORDER BY timestamp DESC
 			LIMIT ?
-		)
-		ORDER BY timestamp ASC`, chatJID, limit)
+		) m
+		LEFT JOIN messages q ON q.id = m.quoted_id AND q.chat_jid = m.chat_jid
+		ORDER BY m.timestamp ASC`, chatJID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +179,8 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 		var m Message
 		var ts int64
 		var fromMe int
-		if err := rows.Scan(&m.ID, &m.ChatJID, &m.Sender, &m.SenderName, &m.Content, &ts, &fromMe, &m.QuotedID); err != nil {
+		if err := rows.Scan(&m.ID, &m.ChatJID, &m.Sender, &m.SenderName, &m.Content, &ts, &fromMe,
+			&m.QuotedID, &m.QuotedContent, &m.QuotedSender); err != nil {
 			return nil, err
 		}
 		m.Timestamp = time.Unix(ts, 0)
@@ -190,8 +201,8 @@ func (s *store) MergeChatJID(ctx context.Context, fromJID, toJID string) error {
 
 	// Copy messages that don't already exist under the target JID.
 	_, err = tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id)
-		SELECT id, ?, sender, sender_name, content, timestamp, is_from_me, quoted_id
+		INSERT OR IGNORE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id, quoted_content, quoted_sender)
+		SELECT id, ?, sender, sender_name, content, timestamp, is_from_me, quoted_id, quoted_content, quoted_sender
 		FROM messages WHERE chat_jid = ?`, toJID, fromJID)
 	if err != nil {
 		return err

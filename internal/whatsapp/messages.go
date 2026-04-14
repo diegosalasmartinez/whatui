@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -13,14 +14,16 @@ import (
 
 // Message is the app-level representation of a WhatsApp message.
 type Message struct {
-	ID         string
-	ChatJID    string
-	Sender     string
-	SenderName string // display name, e.g. "Mamá" or "Diego"
-	Content    string
-	Timestamp  time.Time
-	IsFromMe   bool
-	QuotedID   string // non-empty if this is a reply
+	ID            string
+	ChatJID       string
+	Sender        string
+	SenderName    string // display name, e.g. "Mamá" or "Diego"
+	Content       string
+	Timestamp     time.Time
+	IsFromMe      bool
+	QuotedID      string // non-empty if this is a reply
+	QuotedContent string // text of the quoted message, if available
+	QuotedSender  string // display name of the quoted sender, if available
 }
 
 // Send sends a plain-text message and returns the saved Message with the real
@@ -61,16 +64,36 @@ func extractText(msg *waE2E.Message) string {
 	return ""
 }
 
+// extractQuote pulls the quoted message ID, content, and sender from a
+// WhatsApp ExtendedTextMessage's ContextInfo. Returns empty strings if the
+// message is not a reply or the reply metadata is absent.
+func extractQuote(msg *waE2E.Message) (quotedID, quotedContent, quotedSender string) {
+	if msg == nil {
+		return
+	}
+	ext := msg.GetExtendedTextMessage()
+	if ext == nil {
+		return
+	}
+	ctx := ext.GetContextInfo()
+	if ctx == nil {
+		return
+	}
+	quotedID = ctx.GetStanzaID()
+	quotedContent = extractText(ctx.GetQuotedMessage())
+	if p := ctx.GetParticipant(); p != "" {
+		// Participant is a full JID; take just the user part (phone number).
+		// The DB JOIN in LoadMessages will replace this with the stored sender_name
+		// for messages already in the local DB.
+		quotedSender = strings.SplitN(p, "@", 2)[0]
+	}
+	return
+}
+
 // messageFromEvent converts a whatsmeow Message event to our Message type.
 func messageFromEvent(evt *events.Message) Message {
 	content := extractText(evt.Message)
-
-	quotedID := ""
-	if ext := evt.Message.GetExtendedTextMessage(); ext != nil {
-		if ctx := ext.GetContextInfo(); ctx != nil {
-			quotedID = ctx.GetStanzaID()
-		}
-	}
+	quotedID, quotedContent, quotedSender := extractQuote(evt.Message)
 
 	senderName := evt.Info.PushName
 	if evt.Info.IsFromMe {
@@ -78,13 +101,15 @@ func messageFromEvent(evt *events.Message) Message {
 	}
 
 	return Message{
-		ID:         evt.Info.ID,
-		ChatJID:    evt.Info.Chat.String(),
-		Sender:     evt.Info.Sender.String(),
-		SenderName: senderName,
-		Content:    content,
-		Timestamp:  evt.Info.Timestamp,
-		IsFromMe:   evt.Info.IsFromMe,
-		QuotedID:   quotedID,
+		ID:            evt.Info.ID,
+		ChatJID:       evt.Info.Chat.String(),
+		Sender:        evt.Info.Sender.String(),
+		SenderName:    senderName,
+		Content:       content,
+		Timestamp:     evt.Info.Timestamp,
+		IsFromMe:      evt.Info.IsFromMe,
+		QuotedID:      quotedID,
+		QuotedContent: quotedContent,
+		QuotedSender:  quotedSender,
 	}
 }
