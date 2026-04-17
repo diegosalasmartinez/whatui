@@ -71,6 +71,11 @@ func (c *Client) LoadMessages(ctx context.Context, chatJID string) ([]Message, e
 	return c.store.LoadMessages(ctx, chatJID, MessageLimit)
 }
 
+// LoadReactionsForChat returns aggregated emoji counts for all messages in a chat.
+func (c *Client) LoadReactionsForChat(ctx context.Context, chatJID string) (map[string]map[string]int, error) {
+	return c.store.LoadReactionsForChat(ctx, chatJID)
+}
+
 func (c *Client) Connect() error {
 	return connectWithQR(c.wac)
 }
@@ -155,7 +160,9 @@ func (c *Client) WAC() *whatsmeow.Client {
 // pushName is optional — pass the value from the message event for DMs, "" otherwise.
 func (c *Client) nameForJID(jid types.JID, pushName string) string {
 	if v, ok := c.nameCache.Load(jid.String()); ok {
-		return v.(string)
+		if name, ok := v.(string); ok {
+			return name
+		}
 	}
 
 	var name string

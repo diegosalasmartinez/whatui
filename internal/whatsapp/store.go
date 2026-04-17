@@ -25,6 +25,7 @@ func openStore(path string) (*store, error) {
 	}
 	s := &store{db: db}
 	if err := s.migrate(); err != nil {
+		db.Close()
 		return nil, err
 	}
 	return s, nil
@@ -54,6 +55,14 @@ func (s *store) migrate() error {
 			PRIMARY KEY (id, chat_jid)
 		);
 		CREATE INDEX IF NOT EXISTS messages_chat_jid ON messages(chat_jid, timestamp);
+
+		CREATE TABLE IF NOT EXISTS reactions (
+			message_id TEXT NOT NULL,
+			chat_jid   TEXT NOT NULL,
+			sender     TEXT NOT NULL,
+			emoji      TEXT NOT NULL,
+			PRIMARY KEY (message_id, chat_jid, sender)
+		);
 	`)
 	if err != nil {
 		return err
@@ -134,7 +143,55 @@ func (s *store) SaveMessage(ctx context.Context, msg Message, chatName string) e
 		return err
 	}
 
+	// Clean up reactions for messages that were just pruned.
+	_, err = tx.ExecContext(ctx, `
+		DELETE FROM reactions
+		WHERE chat_jid = ? AND message_id NOT IN (SELECT id FROM messages WHERE chat_jid = ?)`,
+		msg.ChatJID, msg.ChatJID)
+	if err != nil {
+		return err
+	}
+
 	return tx.Commit()
+}
+
+// SaveReaction upserts a reaction. An empty emoji deletes the reaction (removal).
+func (s *store) SaveReaction(ctx context.Context, messageID, chatJID, sender, emoji string) error {
+	if emoji == "" {
+		_, err := s.db.ExecContext(ctx,
+			`DELETE FROM reactions WHERE message_id = ? AND chat_jid = ? AND sender = ?`,
+			messageID, chatJID, sender)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT OR REPLACE INTO reactions (message_id, chat_jid, sender, emoji) VALUES (?, ?, ?, ?)`,
+		messageID, chatJID, sender, emoji)
+	return err
+}
+
+// LoadReactionsForChat returns aggregated emoji counts for all messages in a chat.
+// Result: map[messageID]map[emoji]count
+func (s *store) LoadReactionsForChat(ctx context.Context, chatJID string) (map[string]map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT message_id, emoji, COUNT(*) FROM reactions WHERE chat_jid = ? GROUP BY message_id, emoji`,
+		chatJID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string]map[string]int{}
+	for rows.Next() {
+		var msgID, emoji string
+		var cnt int
+		if err := rows.Scan(&msgID, &emoji, &cnt); err != nil {
+			return nil, err
+		}
+		if result[msgID] == nil {
+			result[msgID] = map[string]int{}
+		}
+		result[msgID][emoji] = cnt
+	}
+	return result, rows.Err()
 }
 
 // LoadChats returns all chats sorted by most recent first.

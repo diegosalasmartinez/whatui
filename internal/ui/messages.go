@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/diegosalas/whatui/internal/ipc"
@@ -115,6 +116,18 @@ func (mp messagePane) view() string {
 			if current != "" {
 				rendered = append(rendered, current)
 			}
+		}
+		if len(msg.Reactions) > 0 {
+			emojis := make([]string, 0, len(msg.Reactions))
+			for e := range msg.Reactions {
+				emojis = append(emojis, e)
+			}
+			sort.Strings(emojis)
+			parts := make([]string, 0, len(emojis))
+			for _, e := range emojis {
+				parts = append(parts, fmt.Sprintf("%s %d", e, msg.Reactions[e]))
+			}
+			rendered = append(rendered, styleMuted.Render(strings.Join(parts, "  ")))
 		}
 		rendered = append(rendered, "") // blank line between messages
 	}

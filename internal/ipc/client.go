@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"sync"
 )
@@ -59,6 +60,7 @@ func (c *Client) readLoop() {
 	for scanner.Scan() {
 		var evt Event
 		if err := json.Unmarshal(scanner.Bytes(), &evt); err != nil {
+			log.Printf("ipc: unmarshal event: %v", err)
 			continue
 		}
 		select {

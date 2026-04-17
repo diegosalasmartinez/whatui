@@ -24,8 +24,9 @@ type Message struct {
 	Timestamp     time.Time `json:"timestamp"`
 	IsFromMe      bool      `json:"isFromMe"`
 	QuotedID      string    `json:"quotedID"`
-	QuotedContent string    `json:"quotedContent,omitempty"`
-	QuotedSender  string    `json:"quotedSender,omitempty"`
+	QuotedContent string         `json:"quotedContent,omitempty"`
+	QuotedSender  string         `json:"quotedSender,omitempty"`
+	Reactions     map[string]int `json:"reactions,omitempty"` // emoji → count
 }
 
 // ---- Commands: TUI → Daemon ----
@@ -46,12 +47,14 @@ const (
 // ---- Events: Daemon → TUI ----
 
 type Event struct {
-	Type     string    `json:"type"`
-	Chats    []Chat    `json:"chats,omitempty"`
-	Messages []Message `json:"messages,omitempty"`
-	Message  *Message  `json:"message,omitempty"`
-	Chat     *Chat     `json:"chat,omitempty"`
-	ChatJID  string    `json:"chatJID,omitempty"`
+	Type      string         `json:"type"`
+	Chats     []Chat         `json:"chats,omitempty"`
+	Messages  []Message      `json:"messages,omitempty"`
+	Message   *Message       `json:"message,omitempty"`
+	Chat      *Chat          `json:"chat,omitempty"`
+	ChatJID   string         `json:"chatJID,omitempty"`
+	MessageID string         `json:"messageID,omitempty"` // for EvtReaction
+	Reactions map[string]int `json:"reactions,omitempty"` // for EvtReaction
 }
 
 const (
@@ -59,4 +62,5 @@ const (
 	EvtMessagesLoaded = "messagesLoaded"
 	EvtMessage        = "message"
 	EvtChatUpdated    = "chatUpdated"
+	EvtReaction       = "reaction"
 )

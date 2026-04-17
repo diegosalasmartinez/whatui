@@ -24,6 +24,7 @@ type Message struct {
 	QuotedID      string // non-empty if this is a reply
 	QuotedContent string // text of the quoted message, if available
 	QuotedSender  string // display name of the quoted sender, if available
+	Reactions     map[string]int // emoji → count; populated only when loaded from DB
 }
 
 // Send sends a plain-text message and returns the saved Message with the real

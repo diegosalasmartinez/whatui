@@ -33,6 +33,15 @@ type ChatUpdatedEvent struct {
 
 func (ChatUpdatedEvent) isEvent() {}
 
+// ReactionEvent is fired when a reaction is added or removed from a message.
+type ReactionEvent struct {
+	ChatJID   string
+	MessageID string
+	Reactions map[string]int // full current emoji → count for the target message
+}
+
+func (ReactionEvent) isEvent() {}
+
 // msgType returns a short string describing the kind of WhatsApp message,
 // used for logging when a message has no displayable text.
 func msgType(v *events.Message) string {
@@ -77,6 +86,28 @@ func (c *Client) handleEvent(raw interface{}) {
 
 		if v.SourceWebMsg != nil {
 			log.Printf("[msg] skip jid=%s id=%s reason=history_sync", rawJID, v.Info.ID)
+			return
+		}
+
+		if rxn := v.Message.GetReactionMessage(); rxn != nil {
+			targetID := rxn.GetKey().GetID()
+			emoji := rxn.GetText()
+			sender := v.Info.Sender.String()
+			chatJID := c.normalizeJID(context.Background(), v.Info.Chat).String()
+			log.Printf("[reaction] jid=%s target=%s from=%s emoji=%q", chatJID, targetID, sender, emoji)
+			if err := c.store.SaveReaction(context.Background(), targetID, chatJID, sender, emoji); err != nil {
+				log.Printf("save reaction: %v", err)
+				return
+			}
+			all, err := c.store.LoadReactionsForChat(context.Background(), chatJID)
+			if err != nil {
+				log.Printf("load reactions: %v", err)
+				return
+			}
+			select {
+			case c.eventsCh <- ReactionEvent{ChatJID: chatJID, MessageID: targetID, Reactions: all[targetID]}:
+			default:
+			}
 			return
 		}
 

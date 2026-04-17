@@ -24,6 +24,11 @@ type messagesLoaded struct {
 	chatJID  string
 	messages []ipc.Message
 }
+type reactionReceived struct {
+	chatJID   string
+	messageID string
+	reactions map[string]int
+}
 type unknownEvent struct{}
 type daemonDisconnected struct{}
 type reconnectFailed struct{}
@@ -44,6 +49,8 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 			return chatUpdated{chat: *evt.Chat}
 		case ipc.EvtMessagesLoaded:
 			return messagesLoaded{chatJID: evt.ChatJID, messages: evt.Messages}
+		case ipc.EvtReaction:
+			return reactionReceived{chatJID: evt.ChatJID, messageID: evt.MessageID, reactions: evt.Reactions}
 		default:
 			log.Printf("ui: unhandled event type %q", evt.Type)
 			return unknownEvent{}
@@ -122,6 +129,17 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case messagesLoaded:
 		a.msgPane.setMessages(msg.messages)
 		a.activeChatJID = msg.chatJID
+		return a, waitForEvent(a.client.Events())
+
+	case reactionReceived:
+		if msg.chatJID == a.activeChatJID {
+			for i, m := range a.msgPane.messages {
+				if m.ID == msg.messageID {
+					a.msgPane.messages[i].Reactions = msg.reactions
+					break
+				}
+			}
+		}
 		return a, waitForEvent(a.client.Events())
 
 	case unknownEvent:

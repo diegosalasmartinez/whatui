@@ -150,9 +150,16 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 				log.Printf("ipc: loadMessages %s: %v", cmd.ChatJID, err)
 				return
 			}
+			rxns, err := s.wac.LoadReactionsForChat(ctx, cmd.ChatJID)
+			if err != nil {
+				log.Printf("ipc: loadReactions %s: %v", cmd.ChatJID, err)
+			}
 			ipcMsgs := make([]Message, len(msgs))
 			for i, m := range msgs {
 				ipcMsgs[i] = convertMessage(m)
+				if rxns != nil {
+					ipcMsgs[i].Reactions = rxns[m.ID]
+				}
 			}
 			select {
 			case sc.sendCh <- Event{Type: EvtMessagesLoaded, ChatJID: cmd.ChatJID, Messages: ipcMsgs}:
@@ -223,6 +230,7 @@ func convertMessage(m whatsapp.Message) Message {
 		QuotedID:      m.QuotedID,
 		QuotedContent: m.QuotedContent,
 		QuotedSender:  m.QuotedSender,
+		Reactions:     m.Reactions,
 	}
 }
 
@@ -241,6 +249,8 @@ func convertEvent(raw whatsapp.Event) *Event {
 			ipcChats[i] = convertChat(c)
 		}
 		return &Event{Type: EvtChatsLoaded, Chats: ipcChats}
+	case whatsapp.ReactionEvent:
+		return &Event{Type: EvtReaction, ChatJID: e.ChatJID, MessageID: e.MessageID, Reactions: e.Reactions}
 	default:
 		return nil
 	}

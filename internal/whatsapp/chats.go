@@ -69,7 +69,7 @@ func chatsFromHistorySync(data *waHistorySync.HistorySync, contactLookup func(ty
 			continue
 		}
 
-		name := nameFromConverstation(conv, jid, contactLookup)
+		name := nameFromConversation(conv, jid, contactLookup)
 		lastMsg := ""
 		lastMsgAt := time.Unix(int64(conv.GetConversationTimestamp()), 0)
 		if msgs := conv.GetMessages(); len(msgs) > 0 {
@@ -88,8 +88,8 @@ func chatsFromHistorySync(data *waHistorySync.HistorySync, contactLookup func(ty
 	return chats
 }
 
-// nameFromConverstation extracts a displayable name for the conversation
-func nameFromConverstation(conv *waHistorySync.Conversation, jid types.JID, contactLookup func(types.JID) string) string {
+// nameFromConversation extracts a displayable name for the conversation
+func nameFromConversation(conv *waHistorySync.Conversation, jid types.JID, contactLookup func(types.JID) string) string {
 	name := conv.GetDisplayName()
 	if name == "" {
 		name = conv.GetName()
