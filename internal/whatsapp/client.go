@@ -68,7 +68,7 @@ func (c *Client) LoadChatsSync(ctx context.Context) ([]Chat, error) {
 
 // LoadMessages loads persisted messages for a chat from the local store.
 func (c *Client) LoadMessages(ctx context.Context, chatJID string) ([]Message, error) {
-	return c.store.LoadMessages(ctx, chatJID, 200)
+	return c.store.LoadMessages(ctx, chatJID, MessageLimit)
 }
 
 func (c *Client) Connect() error {

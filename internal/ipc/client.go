@@ -55,6 +55,7 @@ func (c *Client) Close() {
 func (c *Client) readLoop() {
 	defer close(c.eventsCh)
 	scanner := bufio.NewScanner(c.conn)
+	scanner.Buffer(make([]byte, 4*1024*1024), 4*1024*1024)
 	for scanner.Scan() {
 		var evt Event
 		if err := json.Unmarshal(scanner.Bytes(), &evt); err != nil {

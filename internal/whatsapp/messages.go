@@ -51,6 +51,8 @@ func (c *Client) Send(ctx context.Context, jid, text string) (Message, error) {
 }
 
 // extractText pulls plain text from a waE2E.Message, covering the common cases.
+// For media and non-text messages it returns a bracketed placeholder so the
+// message is visible in the pane rather than silently dropped.
 func extractText(msg *waE2E.Message) string {
 	if msg == nil {
 		return ""
@@ -60,6 +62,45 @@ func extractText(msg *waE2E.Message) string {
 	}
 	if ext := msg.GetExtendedTextMessage(); ext != nil {
 		return ext.GetText()
+	}
+	switch {
+	case msg.GetImageMessage() != nil:
+		caption := msg.GetImageMessage().GetCaption()
+		if caption != "" {
+			return "[Image] " + caption
+		}
+		return "[Image]"
+	case msg.GetVideoMessage() != nil:
+		caption := msg.GetVideoMessage().GetCaption()
+		if caption != "" {
+			return "[Video] " + caption
+		}
+		return "[Video]"
+	case msg.GetAudioMessage() != nil:
+		if msg.GetAudioMessage().GetPTT() {
+			return "[Voice message]"
+		}
+		return "[Audio]"
+	case msg.GetStickerMessage() != nil:
+		return "[Sticker]"
+	case msg.GetDocumentMessage() != nil:
+		title := msg.GetDocumentMessage().GetTitle()
+		if title != "" {
+			return "[Document] " + title
+		}
+		return "[Document]"
+	case msg.GetContactMessage() != nil:
+		name := msg.GetContactMessage().GetDisplayName()
+		if name != "" {
+			return "[Contact] " + name
+		}
+		return "[Contact]"
+	case msg.GetLocationMessage() != nil:
+		name := msg.GetLocationMessage().GetName()
+		if name != "" {
+			return "[Location] " + name
+		}
+		return "[Location]"
 	}
 	return ""
 }

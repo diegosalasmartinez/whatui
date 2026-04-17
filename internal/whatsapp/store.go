@@ -10,6 +10,9 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
+// MessageLimit is the maximum number of messages kept per chat in the DB and loaded by the UI.
+const MessageLimit = 100
+
 // store persists chats and messages to SQLite.
 type store struct {
 	db *sql.DB
@@ -118,6 +121,15 @@ func (s *store) SaveMessage(ctx context.Context, msg Message, chatName string) e
 		WHERE excluded.last_message_at >= chats.last_message_at`,
 		msg.ChatJID, chatName, msg.Content, msg.Timestamp.Unix(),
 	)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		DELETE FROM messages
+		WHERE chat_jid = ? AND id NOT IN (
+			SELECT id FROM messages WHERE chat_jid = ? ORDER BY timestamp DESC LIMIT ?
+		)`, msg.ChatJID, msg.ChatJID, MessageLimit)
 	if err != nil {
 		return err
 	}
