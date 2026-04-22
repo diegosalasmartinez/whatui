@@ -1,82 +1,66 @@
 # whatui
 
-A terminal-based WhatsApp client. Scan a QR code and read/send messages without leaving your terminal.
+A terminal-based WhatsApp client for macOS. Scan a QR code once and read/send messages without leaving your terminal.
 
 ## How it works
 
-Two binaries:
-- **`whatuid`** — background daemon, maintains the WhatsApp connection, saves all messages to SQLite. Run it once and leave it.
-- **`whatui`** — the TUI. Opens and closes freely. Loads instantly from the daemon's DB.
+Two binaries run side by side:
+
+- **`whatuid`** — background daemon. Maintains the WhatsApp connection, saves all events to SQLite, auto-starts on login via launchd.
+- **`whatui`** — the TUI. Open and close it freely; it loads instantly from the local database.
 
 ## Requirements
 
+- macOS (uses launchd for the daemon)
 - Go 1.21+
-- CGO enabled (required by `go-sqlite3`)
+- Xcode command line tools (needed for SQLite's CGO dependency): `xcode-select --install`
 - A WhatsApp account
 
-## First-time setup
+## Install
 
 ```bash
 git clone https://github.com/diegosalas/whatui
 cd whatui
-
-# Build the daemon binary
-go build -o whatuid ./cmd/whatuid/
-
-# Register it as a background service (auto-starts on login, restarts on crash)
-cp com.diegosalas.whatuid.plist ~/Library/LaunchAgents/
-launchctl load ~/Library/LaunchAgents/com.diegosalas.whatuid.plist
+make install
 ```
 
-On first run the daemon will display a QR code in `whatuid.log`. Scan it with WhatsApp (Linked Devices → Link a Device). Session is saved — daemon reconnects automatically from then on.
+This builds both binaries, registers the daemon as a launchd service (auto-starts on login), and installs `whatui` to `~/.local/bin`.
 
-## Running the TUI
+If `~/.local/bin` is not in your `PATH`, the installer will print the one-liner to add it.
+
+### First-time pairing
 
 ```bash
-go run ./cmd/whatui/
+make pair
 ```
 
-Or build it:
+A QR code appears directly in your terminal. In WhatsApp: **Settings → Linked Devices → Link a Device** and scan it. Once paired, press `Ctrl+C`.
+
+Then start the background daemon and open the TUI:
 
 ```bash
-go build -o whatui ./cmd/whatui/
-./whatui
+make install
+whatui
 ```
 
-## Development workflow
+The session is saved — the daemon reconnects on every login from then on.
 
-After making changes to the daemon:
+## Update
 
 ```bash
-whatuid-restart   # rebuild + restart daemon (alias in ~/.zshrc)
+git pull
+make update
 ```
 
-After making changes to the TUI:
+Rebuilds both binaries and restarts the daemon.
+
+## Uninstall
 
 ```bash
-go run ./cmd/whatui/
+make uninstall
 ```
 
-Watch daemon logs:
-
-```bash
-whatuid-logs   # alias for: tail -f whatuid.log
-```
-
-TUI logs go to `whatui.log`.
-
-## Managing the daemon manually
-
-```bash
-# Start
-launchctl load ~/Library/LaunchAgents/com.diegosalas.whatuid.plist
-
-# Stop
-launchctl unload ~/Library/LaunchAgents/com.diegosalas.whatuid.plist
-
-# Check if running
-launchctl list | grep whatuid
-```
+Stops and removes the daemon service and the `whatui` binary. Your databases (`whatui.db`, `whatui-data.db`) are left in place.
 
 ## Keybindings
 
@@ -88,9 +72,8 @@ launchctl list | grep whatuid
 | `l` | Focus message pane |
 | `j` / `k` | Move down / up |
 | `enter` | Open selected chat |
-| `g` | Go to top |
-| `G` | Go to bottom |
-| `i` | Compose message (insert mode) |
+| `g` / `G` | Top / bottom |
+| `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
 
 ### Insert mode
@@ -98,15 +81,25 @@ launchctl list | grep whatuid
 | Key | Action |
 |-----|--------|
 | `enter` | Send message |
-| `esc` | Cancel / back to normal |
+| `esc` | Cancel |
 
 ## Configuration
 
-Edit `config.toml` in the project root:
+Copy or edit `config.toml` in the project directory:
 
 ```toml
 theme = "dark"   # dark | light | catppuccin | gruvbox
+
+[notifications]
+# Repeat a macOS notification + sound until you reply to these contacts.
+# Match is by display name (case-insensitive). Works through Focus/DND via afplay.
+contacts = ["Marcia"]
+interval_minutes = 5
+active_from  = "11:00"  # don't notify before this time
+active_until = "00:00"  # don't notify after this time (00:00 = midnight)
 ```
+
+After editing, restart the daemon: `make update`
 
 ## Project layout
 
@@ -115,25 +108,26 @@ cmd/
   whatuid/main.go   # daemon entry point
   whatui/main.go    # TUI entry point
 internal/
-  ipc/              # Unix socket protocol (daemon ↔ TUI)
+  ipc/              # Unix socket protocol (daemon <-> TUI)
   whatsapp/         # WhatsApp protocol, persistence, events
   ui/               # BubbleTea TUI panels
   config/           # TOML config loader
+  notify/           # macOS notification + reply reminder
+support/
+  daemon.plist.tmpl # launchd plist template (Makefile fills in paths)
 ```
 
 ## Data
 
-Two SQLite databases in the project directory:
+Two SQLite databases live in the project directory:
 
-- `whatui.db` — WhatsApp session/device state (do not delete)
-- `whatui-data.db` — chats and messages (safe to delete for a fresh start, requires re-pairing)
+- `whatui.db` — WhatsApp session/device state. Do not delete (requires re-pairing).
+- `whatui-data.db` — chats and messages. Safe to delete for a fresh start.
 
 ## Roadmap
 
 - [ ] Theme switching
 - [ ] Media messages (images, audio, stickers)
 - [ ] Read receipts and typing indicators
-- [ ] Message reactions
 - [ ] Search
 - [ ] Configurable keybindings
-- [ ] Custom actions / hooks triggered by message patterns
