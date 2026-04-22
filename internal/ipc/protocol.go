@@ -55,6 +55,7 @@ type Event struct {
 	ChatJID   string         `json:"chatJID,omitempty"`
 	MessageID string         `json:"messageID,omitempty"` // for EvtReaction
 	Reactions map[string]int `json:"reactions,omitempty"` // for EvtReaction
+	QRCode    string         `json:"qrCode,omitempty"`
 }
 
 const (
@@ -63,4 +64,5 @@ const (
 	EvtMessage        = "message"
 	EvtChatUpdated    = "chatUpdated"
 	EvtReaction       = "reaction"
+	EvtQRCode         = "qrCode"
 )

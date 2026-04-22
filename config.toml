@@ -5,3 +5,11 @@ theme = "dark"   # dark | light | catppuccin | gruvbox
 # Override default keybinds here (not yet wired up)
 # [keybinds]
 # quit = ":q"
+
+[notifications]
+# Contacts to watch — repeat notifications until you reply.
+# Match is by display name (case-insensitive). Add more names to the list as needed.
+contacts = ["Marcia"]
+interval_minutes = 5
+active_from  = "11:00"  # don't notify before this time
+active_until = "00:00"  # don't notify after this time (00:00 = midnight)

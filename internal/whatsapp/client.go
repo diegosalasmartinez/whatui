@@ -76,8 +76,12 @@ func (c *Client) LoadReactionsForChat(ctx context.Context, chatJID string) (map[
 	return c.store.LoadReactionsForChat(ctx, chatJID)
 }
 
+func (c *Client) IsPaired() bool {
+	return c.wac.Store.ID != nil
+}
+
 func (c *Client) Connect() error {
-	return connectWithQR(c.wac)
+	return c.connectWithQR()
 }
 
 func (c *Client) Disconnect() {
@@ -170,6 +174,8 @@ func (c *Client) nameForJID(jid types.JID, pushName string) string {
 		info, err := c.wac.GetGroupInfo(context.Background(), jid)
 		if err == nil {
 			name = info.Name
+		} else {
+			log.Printf("nameForJID: GetGroupInfo(%s) failed: %v", jid, err)
 		}
 	} else {
 		info, err := c.wac.Store.Contacts.GetContact(context.Background(), jid)
@@ -189,6 +195,10 @@ func (c *Client) nameForJID(jid types.JID, pushName string) string {
 		name = jid.User
 	}
 
-	c.nameCache.Store(jid.String(), name)
+	// Only cache real names — not the jid.User fallback. This lets a later call
+	// retry the lookup (e.g. group name arrives after initial history sync).
+	if name != jid.User {
+		c.nameCache.Store(jid.String(), name)
+	}
 	return name
 }

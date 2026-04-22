@@ -3,11 +3,13 @@ package ui
 import (
 	"log"
 	"sort"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/diegosalas/whatui/internal/ipc"
+	"github.com/mdp/qrterminal/v3"
 )
 
 type panel int
@@ -18,6 +20,7 @@ const (
 )
 
 type msgReceived struct{ msg ipc.Message }
+type qrCodeReceived struct{ code string }
 type chatsLoaded struct{ chats []ipc.Chat }
 type chatUpdated struct{ chat ipc.Chat }
 type messagesLoaded struct {
@@ -41,6 +44,8 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 			return daemonDisconnected{}
 		}
 		switch evt.Type {
+		case ipc.EvtQRCode:
+			return qrCodeReceived{code: evt.QRCode}
 		case ipc.EvtMessage:
 			return msgReceived{msg: *evt.Message}
 		case ipc.EvtChatsLoaded:
@@ -67,6 +72,7 @@ type App struct {
 	statusBar     statusBar
 	focus         panel
 	activeChatJID string // JID of the chat currently loaded in the messages pane
+	qrCode        string // non-empty while waiting for QR scan
 	width         int
 	height        int
 }
@@ -104,7 +110,14 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.layout()
 		return a, nil
 
+	case qrCodeReceived:
+		a.qrCode = msg.code
+		return a, waitForEvent(a.client.Events())
+
 	case chatsLoaded:
+		if len(msg.chats) > 0 {
+			a.qrCode = "" // pairing complete — history sync arrived with real chats
+		}
 		wasEmpty := len(a.chatList.chats) == 0
 		for _, chat := range msg.chats {
 			a.upsertChat(chat)
@@ -182,7 +195,62 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
+func (a *App) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		a.statusBar.mode = modeNormal
+		a.chatList.query = ""
+		a.statusBar.query = ""
+		for i, c := range a.chatList.chats {
+			if c.JID == a.activeChatJID {
+				a.chatList.cursor = i
+				break
+			}
+		}
+		return a, nil
+	case "enter":
+		jid := a.chatList.selectedJID()
+		if jid == "" {
+			return a, nil
+		}
+		a.statusBar.mode = modeNormal
+		a.chatList.query = ""
+		a.statusBar.query = ""
+		for i, c := range a.chatList.chats {
+			if c.JID == jid {
+				a.chatList.cursor = i
+				break
+			}
+		}
+		return a, sendLoadMessages(a.client, jid)
+	case "backspace":
+		if len(a.chatList.query) > 0 {
+			runes := []rune(a.chatList.query)
+			a.chatList.query = string(runes[:len(runes)-1])
+			a.statusBar.query = a.chatList.query
+			a.chatList.cursor = 0
+		}
+		return a, nil
+	case "j":
+		a.chatList.moveDown()
+		return a, nil
+	case "k":
+		a.chatList.moveUp()
+		return a, nil
+	default:
+		if !msg.Alt && len(msg.Runes) > 0 {
+			a.chatList.query += string(msg.Runes)
+			a.statusBar.query = a.chatList.query
+			a.chatList.cursor = 0
+		}
+		return a, nil
+	}
+}
+
 func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if a.statusBar.mode == modeSearch {
+		return a.handleSearchKey(msg)
+	}
 	if a.statusBar.mode == modeInsert {
 		switch msg.String() {
 		case "esc":
@@ -208,6 +276,14 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", ":q":
 		return a, tea.Quit
+	case "/":
+		a.statusBar.mode = modeSearch
+		a.statusBar.query = ""
+		a.chatList.query = ""
+		a.chatList.cursor = 0
+		a.focus = panelChats
+		a.chatList.focused = true
+		a.msgPane.focused = false
 	case "i":
 		a.statusBar.mode = modeInsert
 		a.focus = panelMessages
@@ -330,6 +406,11 @@ func (a *App) layout() {
 }
 
 func (a App) View() string {
+	if a.qrCode != "" {
+		var b strings.Builder
+		qrterminal.GenerateHalfBlock(a.qrCode, qrterminal.L, &b)
+		return "Open WhatsApp on your phone → Settings → Linked Devices → Link a Device\n\n" + b.String()
+	}
 	content := lipgloss.JoinHorizontal(
 		lipgloss.Top,
 		a.chatList.view(),

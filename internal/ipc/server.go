@@ -9,14 +9,17 @@ import (
 	"os"
 	"sync"
 
+	"github.com/diegosalas/whatui/internal/notify"
 	"github.com/diegosalas/whatui/internal/whatsapp"
 )
 
 // Server bridges whatsapp.Client events to connected TUI clients over a Unix socket.
 type Server struct {
-	wac     *whatsapp.Client
-	mu      sync.Mutex
-	clients map[*serverConn]struct{}
+	wac       *whatsapp.Client
+	notifier  *notify.Notifier
+	mu        sync.Mutex
+	clients   map[*serverConn]struct{}
+	pendingQR string // non-empty while waiting for the user to scan the QR code
 }
 
 type serverConn struct {
@@ -24,10 +27,11 @@ type serverConn struct {
 	sendCh chan Event
 }
 
-func NewServer(wac *whatsapp.Client) *Server {
+func NewServer(wac *whatsapp.Client, notifier *notify.Notifier) *Server {
 	return &Server{
-		wac:     wac,
-		clients: make(map[*serverConn]struct{}),
+		wac:      wac,
+		notifier: notifier,
+		clients:  make(map[*serverConn]struct{}),
 	}
 }
 
@@ -81,6 +85,22 @@ func (s *Server) pumpEvents(ctx context.Context) {
 				continue
 			}
 			s.broadcast(*evt)
+			// Keep pendingQR in sync so late-connecting TUI clients get the code.
+			s.mu.Lock()
+			switch evt.Type {
+			case EvtQRCode:
+				s.pendingQR = evt.QRCode
+			case EvtChatsLoaded, EvtMessage:
+				s.pendingQR = ""
+			}
+			s.mu.Unlock()
+			if evt.Type == EvtMessage && evt.Message != nil {
+				if evt.Message.IsFromMe {
+					s.notifier.OnOutgoing(evt.Message.ChatJID)
+				} else {
+					s.notifier.OnIncoming(evt.Message.ChatJID, evt.Message.SenderName)
+				}
+			}
 		}
 	}
 }
@@ -100,6 +120,18 @@ func (s *Server) broadcast(evt Event) {
 func (s *Server) handleConn(sc *serverConn) {
 	defer s.removeClient(sc)
 	defer close(sc.sendCh)
+
+	// If pairing is in progress, send the current QR code immediately so the
+	// TUI doesn't miss it due to connecting after the first broadcast.
+	s.mu.Lock()
+	qr := s.pendingQR
+	s.mu.Unlock()
+	if qr != "" {
+		select {
+		case sc.sendCh <- Event{Type: EvtQRCode, QRCode: qr}:
+		default:
+		}
+	}
 
 	// Writer goroutine: encodes events from sendCh to the connection.
 	go func() {
@@ -175,6 +207,7 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 				return
 			}
 			s.wac.MarkSent(msg.ID)
+			s.notifier.OnOutgoing(msg.ChatJID)
 			if err := s.wac.SaveSentMessage(ctx, msg); err != nil {
 				log.Printf("ipc: save sent message: %v", err)
 			}
@@ -251,6 +284,8 @@ func convertEvent(raw whatsapp.Event) *Event {
 		return &Event{Type: EvtChatsLoaded, Chats: ipcChats}
 	case whatsapp.ReactionEvent:
 		return &Event{Type: EvtReaction, ChatJID: e.ChatJID, MessageID: e.MessageID, Reactions: e.Reactions}
+	case whatsapp.QRCodeEvent:
+		return &Event{Type: EvtQRCode, QRCode: e.Code}
 	default:
 		return nil
 	}

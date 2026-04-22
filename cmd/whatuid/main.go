@@ -8,7 +8,11 @@ import (
 	"os/signal"
 	"syscall"
 
+	"time"
+
+	"github.com/diegosalas/whatui/internal/config"
 	"github.com/diegosalas/whatui/internal/ipc"
+	"github.com/diegosalas/whatui/internal/notify"
 	"github.com/diegosalas/whatui/internal/whatsapp"
 )
 
@@ -23,6 +27,12 @@ func main() {
 	log.SetFlags(log.Ltime | log.Lshortfile)
 	log.Println("starting whatuid daemon")
 
+	cfg, err := config.Load("config.toml")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
+		os.Exit(1)
+	}
+
 	client, err := whatsapp.NewClient()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to create whatsapp client: %v\n", err)
@@ -30,24 +40,38 @@ func main() {
 	}
 	defer client.Disconnect()
 
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	interval := time.Duration(cfg.Notifications.IntervalMinutes) * time.Minute
+	notifier := notify.New(cfg.Notifications.Contacts, interval, cfg.Notifications.ActiveFrom, cfg.Notifications.ActiveUntil)
+
+	srv := ipc.NewServer(client, notifier)
+
+	// Start the socket before Connect() so the TUI can connect and receive the
+	// QR code event while pairing is in progress.
+	go func() {
+		if err := srv.Listen(ctx); err != nil {
+			log.Printf("ipc: server error: %v", err)
+		}
+	}()
+	log.Printf("listening on %s", ipc.SocketPath)
+
+	wasPaired := client.IsPaired()
+
 	if err := client.Connect(); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to connect: %v\n", err)
 		os.Exit(1)
 	}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
+	if !wasPaired {
+		fmt.Println("\nPaired successfully! Run 'make install' then 'whatui'.")
+		return
+	}
 
 	// Merge any existing @lid chats into their phone-JID equivalents.
 	client.CleanupLIDChats(ctx)
 
-	srv := ipc.NewServer(client)
-	log.Printf("listening on %s", ipc.SocketPath)
-	fmt.Printf("whatuid listening on %s\n", ipc.SocketPath)
-
-	if err := srv.Listen(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
-		os.Exit(1)
-	}
+	<-ctx.Done()
 	log.Println("daemon exiting")
 }

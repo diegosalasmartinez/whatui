@@ -71,6 +71,25 @@ func (s *store) migrate() error {
 	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN sender_name    TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN quoted_content TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN quoted_sender  TEXT NOT NULL DEFAULT ''`)
+
+	// Remove story-only chats: no last message and no stored messages means the
+	// conversation only had story views/reactions with no displayable text.
+	_, _ = s.db.Exec(`
+		DELETE FROM chats
+		WHERE last_message = ''
+		AND jid NOT IN (SELECT DISTINCT chat_jid FROM messages)`)
+
+	// Backfill sender_name for DM messages saved with a bare phone number.
+	// For a 1-on-1 chat the only incoming sender is the contact, so the chat name is correct.
+	_, _ = s.db.Exec(`
+		UPDATE messages
+		SET sender_name = (SELECT name FROM chats WHERE jid = messages.chat_jid)
+		WHERE is_from_me = 0
+		  AND chat_jid NOT LIKE '%@g.us'
+		  AND sender_name GLOB '[0-9]*'
+		  AND (SELECT name FROM chats WHERE jid = messages.chat_jid) != ''
+		  AND (SELECT name FROM chats WHERE jid = messages.chat_jid) NOT GLOB '[0-9]*'`)
+
 	return nil
 }
 

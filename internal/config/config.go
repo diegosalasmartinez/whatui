@@ -7,8 +7,16 @@ import (
 )
 
 type Config struct {
-	Theme    string            `toml:"theme"`
-	Keybinds map[string]string `toml:"keybinds"`
+	Theme         string              `toml:"theme"`
+	Keybinds      map[string]string   `toml:"keybinds"`
+	Notifications NotificationsConfig `toml:"notifications"`
+}
+
+type NotificationsConfig struct {
+	Contacts        []string `toml:"contacts"`
+	IntervalMinutes int      `toml:"interval_minutes"`
+	ActiveFrom      string   `toml:"active_from"`  // "HH:MM", e.g. "11:00"
+	ActiveUntil     string   `toml:"active_until"` // "HH:MM", e.g. "00:00" = midnight
 }
 
 var defaults = Config{

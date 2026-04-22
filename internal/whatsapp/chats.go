@@ -1,6 +1,8 @@
 package whatsapp
 
 import (
+	"log"
+	"strings"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
@@ -8,10 +10,12 @@ import (
 )
 
 // messagesFromHistorySync extracts text messages from a conversation's history payload.
-func messagesFromHistorySync(chatJID string, histMsgs []*waHistorySync.HistorySyncMsg) []Message {
+// chatName is the resolved display name for the conversation (used as sender name in DMs).
+func messagesFromHistorySync(chatJID, chatName string, histMsgs []*waHistorySync.HistorySyncMsg) []Message {
 	if chatJID == "status@broadcast" {
 		return nil
 	}
+	isDM := !strings.HasSuffix(chatJID, "@g.us")
 	msgs := make([]Message, 0, len(histMsgs))
 	for _, hm := range histMsgs {
 		webMsg := hm.GetMessage()
@@ -23,13 +27,23 @@ func messagesFromHistorySync(chatJID string, histMsgs []*waHistorySync.HistorySy
 			continue // skip media, stickers, etc.
 		}
 		fromMe := webMsg.GetKey().GetFromMe()
-		senderName := webMsg.GetPushName()
-		if fromMe {
-			senderName = "You"
-		}
 		sender := webMsg.GetKey().GetParticipant()
 		if sender == "" {
 			sender = chatJID
+		}
+		senderName := webMsg.GetPushName()
+		if fromMe {
+			senderName = "You"
+		} else if senderName == "" {
+			// For DMs the only other participant is the contact — use the chat name.
+			// For groups fall back to the phone number from the sender JID.
+			if isDM && chatName != "" {
+				senderName = chatName
+			} else if atIdx := strings.Index(sender, "@"); atIdx > 0 {
+				senderName = sender[:atIdx]
+			} else {
+				senderName = sender
+			}
 		}
 		quotedID, quotedContent, quotedSender := extractQuote(webMsg.GetMessage())
 		msgs = append(msgs, Message{
@@ -58,11 +72,23 @@ type Chat struct {
 }
 
 // chatsFromHistorySync builds a []Chat from a HistorySync proto payload.
+// Only includes chats with activity in the last year to avoid flooding the
+// list with years of old, empty conversations.
 func chatsFromHistorySync(data *waHistorySync.HistorySync, contactLookup func(types.JID) string) []Chat {
 	convos := data.GetConversations()
 	chats := make([]Chat, 0, len(convos))
+	cutoff := time.Now().AddDate(-1, 0, 0)
 
 	for _, conv := range convos {
+		ts := conv.GetConversationTimestamp()
+		if ts == 0 {
+			continue
+		}
+		lastMsgAt := time.Unix(int64(ts), 0)
+		if lastMsgAt.Before(cutoff) {
+			continue
+		}
+
 		jidStr := conv.GetID()
 		jid, err := types.ParseJID(jidStr)
 		if err != nil {
@@ -71,9 +97,16 @@ func chatsFromHistorySync(data *waHistorySync.HistorySync, contactLookup func(ty
 
 		name := nameFromConversation(conv, jid, contactLookup)
 		lastMsg := ""
-		lastMsgAt := time.Unix(int64(conv.GetConversationTimestamp()), 0)
-		if msgs := conv.GetMessages(); len(msgs) > 0 {
-			lastMsg = extractText(msgs[0].GetMessage().GetMessage())
+		for _, hm := range conv.GetMessages() {
+			if text := extractText(hm.GetMessage().GetMessage()); text != "" {
+				lastMsg = text
+				break
+			}
+		}
+		// Skip conversations where every synced message is non-text (story views,
+		// reactions, protocol messages, etc.). They clutter the list with no content.
+		if len(conv.GetMessages()) > 0 && lastMsg == "" {
+			continue
 		}
 
 		chats = append(chats, Chat{
@@ -90,16 +123,41 @@ func chatsFromHistorySync(data *waHistorySync.HistorySync, contactLookup func(ty
 
 // nameFromConversation extracts a displayable name for the conversation
 func nameFromConversation(conv *waHistorySync.Conversation, jid types.JID, contactLookup func(types.JID) string) string {
-	name := conv.GetDisplayName()
+	displayName := conv.GetDisplayName()
+	convName := conv.GetName()
+	pnJID := conv.GetPnJID()
+
+	name := displayName
 	if name == "" {
-		name = conv.GetName()
+		name = convName
 	}
+	// For DMs: the push name on any incoming history message is the contact's name.
+	// WhatsApp often omits DisplayName/Name from the proto but includes pushName on messages.
+	pushNameUsed := ""
+	if name == "" && jid.Server != types.GroupServer {
+		for _, hm := range conv.GetMessages() {
+			webMsg := hm.GetMessage()
+			if webMsg == nil || webMsg.GetKey().GetFromMe() {
+				continue
+			}
+			if pn := webMsg.GetPushName(); pn != "" {
+				name = pn
+				pushNameUsed = pn
+				break
+			}
+		}
+	}
+	contactName := ""
 	if name == "" {
-		name = contactLookup(jid)
+		contactName = contactLookup(jid)
+		name = contactName
 	}
 	if name == "" {
 		name = jid.User // fall back to phone number
 	}
+
+	log.Printf("[name] jid=%s server=%s displayName=%q convName=%q pnJID=%q pushName=%q contact=%q → %q",
+		jid, jid.Server, displayName, convName, pnJID, pushNameUsed, contactName, name)
 
 	return name
 }

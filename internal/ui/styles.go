@@ -2,6 +2,33 @@ package ui
 
 import "github.com/charmbracelet/lipgloss"
 
+// senderPalette is a set of visually distinct terminal colors for group chat
+// participants. Each sender is hashed to a stable index into this slice.
+var senderPalette = []lipgloss.Color{
+	"75",  // blue
+	"213", // pink
+	"208", // orange
+	"118", // lime
+	"141", // purple
+	"81",  // cyan
+	"203", // red-orange
+	"178", // gold
+	"156", // light green
+	"183", // lavender
+}
+
+func styleForSender(sender string) lipgloss.Style {
+	var h int
+	for _, b := range []byte(sender) {
+		h = h*31 + int(b)
+	}
+	if h < 0 {
+		h = -h
+	}
+	color := senderPalette[h%len(senderPalette)]
+	return lipgloss.NewStyle().Foreground(color).Bold(true)
+}
+
 var (
 	colorBorder   = lipgloss.Color("240")
 	colorSelected = lipgloss.Color("212")
@@ -49,5 +76,11 @@ var (
 			Padding(0, 1).
 			Background(lipgloss.Color("green")).
 			Foreground(lipgloss.Color("255")).
+			Bold(true)
+
+	styleModeSearch = lipgloss.NewStyle().
+			Padding(0, 1).
+			Background(lipgloss.Color("214")).
+			Foreground(lipgloss.Color("0")).
 			Bold(true)
 )

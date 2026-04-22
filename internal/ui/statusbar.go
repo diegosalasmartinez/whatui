@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -11,12 +11,15 @@ type mode int
 const (
 	modeNormal mode = iota
 	modeInsert
+	modeSearch
 )
 
 func (m mode) String() string {
 	switch m {
 	case modeInsert:
 		return "INSERT"
+	case modeSearch:
+		return "SEARCH"
 	default:
 		return "NORMAL"
 	}
@@ -26,13 +29,17 @@ type statusBar struct {
 	width     int
 	mode      mode
 	connected bool
+	query     string // active search query, shown only in modeSearch
 }
 
 func (s statusBar) view() string {
 	var modeStyle lipgloss.Style
-	if s.mode == modeInsert {
+	switch s.mode {
+	case modeInsert:
 		modeStyle = styleModeInsert
-	} else {
+	case modeSearch:
+		modeStyle = styleModeSearch
+	default:
 		modeStyle = styleModeNormal
 	}
 
@@ -43,10 +50,15 @@ func (s statusBar) view() string {
 
 	left := modeStyle.Render(s.mode.String())
 	right := styleStatusBar.Render(connStr)
-	gap := s.width - lipgloss.Width(left) - lipgloss.Width(right)
+
+	var searchStr string
+	if s.mode == modeSearch {
+		searchStr = " / " + s.query + "▌"
+	}
+	gap := s.width - lipgloss.Width(left) - lipgloss.Width(right) - lipgloss.Width(searchStr)
 	if gap < 0 {
 		gap = 0
 	}
-	middle := styleStatusBar.Render(fmt.Sprintf("%*s", gap, ""))
+	middle := styleStatusBar.Render(searchStr + strings.Repeat(" ", gap))
 	return lipgloss.JoinHorizontal(lipgloss.Top, left, middle, right)
 }

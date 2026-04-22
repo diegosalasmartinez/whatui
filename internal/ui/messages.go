@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/diegosalas/whatui/internal/ipc"
 	"github.com/mattn/go-runewidth"
 )
@@ -55,11 +56,19 @@ func (mp messagePane) view() string {
 		// and corrupt the layout (same issue as chat list names).
 		sender := runewidth.Truncate(stripZWJ(msg.SenderName), innerWidth-9, "")
 		if sender == "" {
-			sender = "You"
+			if msg.IsFromMe {
+				sender = "You"
+			} else if i := strings.Index(msg.Sender, "@"); i > 0 {
+				sender = msg.Sender[:i]
+			} else {
+				sender = msg.Sender
+			}
 		}
-		senderStyle := styleFromMe
-		if !msg.IsFromMe {
-			senderStyle = styleSender
+		var senderStyle lipgloss.Style
+		if msg.IsFromMe {
+			senderStyle = styleFromMe
+		} else {
+			senderStyle = styleForSender(msg.Sender)
 		}
 		header := fmt.Sprintf("%s  %s", senderStyle.Render(sender), styleMuted.Render(ts))
 		rendered = append(rendered, header)
@@ -118,14 +127,19 @@ func (mp messagePane) view() string {
 			}
 		}
 		if len(msg.Reactions) > 0 {
-			emojis := make([]string, 0, len(msg.Reactions))
-			for e := range msg.Reactions {
+			// Merge counts under the stripped emoji key (skin variants → base form).
+			stripped := make(map[string]int, len(msg.Reactions))
+			for e, n := range msg.Reactions {
+				stripped[stripZWJ(e)] += n
+			}
+			emojis := make([]string, 0, len(stripped))
+			for e := range stripped {
 				emojis = append(emojis, e)
 			}
 			sort.Strings(emojis)
 			parts := make([]string, 0, len(emojis))
 			for _, e := range emojis {
-				parts = append(parts, fmt.Sprintf("%s %d", e, msg.Reactions[e]))
+				parts = append(parts, fmt.Sprintf("%s %d", e, stripped[e]))
 			}
 			rendered = append(rendered, styleMuted.Render(strings.Join(parts, "  ")))
 		}

@@ -5,6 +5,7 @@ import (
 	"log"
 	"sort"
 
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -41,6 +42,11 @@ type ReactionEvent struct {
 }
 
 func (ReactionEvent) isEvent() {}
+
+// QRCodeEvent is fired when the daemon needs the user to scan a QR code to pair.
+type QRCodeEvent struct{ Code string }
+
+func (QRCodeEvent) isEvent() {}
 
 // msgType returns a short string describing the kind of WhatsApp message,
 // used for logging when a message has no displayable text.
@@ -153,7 +159,14 @@ func (c *Client) handleEvent(raw interface{}) {
 		}
 
 	case *events.HistorySync:
-		log.Printf("history sync received: type=%v conversations=%d", v.Data.GetSyncType(), len(v.Data.GetConversations()))
+		syncType := v.Data.GetSyncType()
+		log.Printf("history sync received: type=%v conversations=%d", syncType, len(v.Data.GetConversations()))
+
+		// Full history dumps contain years of old data — skip them.
+		if syncType == waHistorySync.HistorySync_FULL {
+			log.Printf("history sync: skipping full dump")
+			return
+		}
 
 		ctx := context.Background()
 
@@ -204,7 +217,7 @@ func (c *Client) handleEvent(raw interface{}) {
 		}
 		for _, conv := range convos {
 			chatJIDStr := normJID[conv.GetID()]
-			msgs := messagesFromHistorySync(chatJIDStr, conv.GetMessages())
+			msgs := messagesFromHistorySync(chatJIDStr, chatNames[chatJIDStr], conv.GetMessages())
 			chatName := chatNames[chatJIDStr]
 			for _, msg := range msgs {
 				if err := c.store.SaveMessage(ctx, msg, chatName); err != nil {

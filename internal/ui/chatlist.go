@@ -11,20 +11,36 @@ import (
 type chatList struct {
 	chats   []ipc.Chat
 	cursor  int
+	query   string // active filter; empty = show all
 	focused bool
 	height  int
 	width   int
 }
 
+func (cl *chatList) visibleChats() []ipc.Chat {
+	if cl.query == "" {
+		return cl.chats
+	}
+	q := strings.ToLower(cl.query)
+	var result []ipc.Chat
+	for _, c := range cl.chats {
+		if strings.Contains(strings.ToLower(c.Name), q) {
+			result = append(result, c)
+		}
+	}
+	return result
+}
+
 func (cl *chatList) selectedJID() string {
-	if len(cl.chats) == 0 {
+	v := cl.visibleChats()
+	if len(v) == 0 || cl.cursor >= len(v) {
 		return ""
 	}
-	return cl.chats[cl.cursor].JID
+	return v[cl.cursor].JID
 }
 
 func (cl *chatList) moveDown() {
-	if cl.cursor < len(cl.chats)-1 {
+	if cl.cursor < len(cl.visibleChats())-1 {
 		cl.cursor++
 	}
 }
@@ -37,8 +53,8 @@ func (cl *chatList) moveUp() {
 
 func (cl *chatList) top() { cl.cursor = 0 }
 func (cl *chatList) bottom() {
-	if len(cl.chats) > 0 {
-		cl.cursor = len(cl.chats) - 1
+	if v := cl.visibleChats(); len(v) > 0 {
+		cl.cursor = len(v) - 1
 	}
 }
 
@@ -83,14 +99,16 @@ func (cl chatList) view() string {
 	// border(2) + styleChatItem padding(2) = 4
 	nameWidth := cl.width - 4
 
+	visible := cl.visibleChats()
+
 	// Keep cursor vertically centered.
 	start := cl.cursor - innerHeight/2
 	if start < 0 {
 		start = 0
 	}
 	end := start + innerHeight
-	if end > len(cl.chats) {
-		end = len(cl.chats)
+	if end > len(visible) {
+		end = len(visible)
 		start = end - innerHeight
 		if start < 0 {
 			start = 0
@@ -98,8 +116,11 @@ func (cl chatList) view() string {
 	}
 
 	lines := make([]string, 0, innerHeight)
+	if len(visible) == 0 && cl.query != "" {
+		lines = append(lines, styleMuted.Render(" no results"))
+	}
 	for i := start; i < end; i++ {
-		chat := cl.chats[i]
+		chat := visible[i]
 
 		badge := ""
 		badgeW := 0

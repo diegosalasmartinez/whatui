@@ -9,33 +9,34 @@ import (
 	"go.mau.fi/whatsmeow"
 )
 
-// connectWithQR connects the client. If not logged in, prints a QR code to
-// the terminal and waits for the user to scan it.
-func connectWithQR(wac *whatsmeow.Client) error {
-	if wac.Store.ID == nil {
-		// Not logged in — need QR auth.
-		qrChan, err := wac.GetQRChannel(context.Background())
+// connectWithQR connects the client. If not logged in, prints the QR code to
+// stdout (visible via `make pair`) and also emits QRCodeEvents so a connected
+// TUI can display it.
+func (c *Client) connectWithQR() error {
+	if c.wac.Store.ID == nil {
+		qrChan, err := c.wac.GetQRChannel(context.Background())
 		if err != nil {
 			return fmt.Errorf("get qr channel: %w", err)
 		}
-		if err := wac.Connect(); err != nil {
+		if err := c.wac.Connect(); err != nil {
 			return fmt.Errorf("connect: %w", err)
 		}
 		for evt := range qrChan {
 			switch evt {
 			case whatsmeow.QRChannelSuccess:
-				fmt.Println("QR scanned successfully!")
 				return nil
 			case whatsmeow.QRChannelTimeout:
 				return fmt.Errorf("QR code timed out")
 			default:
-				fmt.Println("Scan this QR code with WhatsApp:")
+				fmt.Println("Scan this QR code with WhatsApp (Settings → Linked Devices → Link a Device):")
 				qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, os.Stdout)
+				select {
+				case c.eventsCh <- QRCodeEvent{Code: evt.Code}:
+				default:
+				}
 			}
 		}
 		return nil
 	}
-
-	// Already logged in — just connect.
-	return wac.Connect()
+	return c.wac.Connect()
 }
