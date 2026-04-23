@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	waLog "go.mau.fi/whatsmeow/util/log"
@@ -146,6 +148,22 @@ func (c *Client) MarkSent(id string) {
 func (c *Client) wasSentByUs(id string) bool {
 	_, ok := c.sentIDs.Load(id)
 	return ok
+}
+
+// enrichMessage resolves the quoted sender JID to a display name and replaces
+// @phone mentions in the content with @name.
+func (c *Client) enrichMessage(msg *Message, rawMsg *waE2E.Message) {
+	if msg.QuotedSender != "" {
+		if jid, err := types.ParseJID(msg.QuotedSender); err == nil {
+			msg.QuotedSender = c.nameForJID(jid, "")
+		}
+	}
+	for _, jidStr := range extractMentionedJIDs(rawMsg) {
+		if jid, err := types.ParseJID(jidStr); err == nil {
+			name := c.nameForJID(jid, "")
+			msg.Content = strings.ReplaceAll(msg.Content, "@"+jid.User, "@"+name)
+		}
+	}
 }
 
 // SaveSentMessage persists a message we sent to the local store.

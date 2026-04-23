@@ -246,7 +246,7 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT m.id, m.chat_jid, m.sender, m.sender_name, m.content, m.timestamp, m.is_from_me, m.quoted_id,
 		       CASE WHEN m.quoted_content != '' THEN m.quoted_content ELSE COALESCE(q.content, '') END,
-		       CASE WHEN m.quoted_sender  != '' THEN m.quoted_sender  ELSE COALESCE(q.sender_name, '') END
+		       COALESCE(NULLIF(q.sender_name, ''), NULLIF(m.quoted_sender, ''), '')
 		FROM (
 			SELECT id, chat_jid, sender, sender_name, content, timestamp, is_from_me,
 			       quoted_id, quoted_content, quoted_sender

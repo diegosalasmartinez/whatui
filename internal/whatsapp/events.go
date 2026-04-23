@@ -95,6 +95,14 @@ func (c *Client) handleEvent(raw interface{}) {
 			return
 		}
 
+		// Skip status broadcasts (stories), broadcast lists, and newsletters.
+		// These must be caught here — not just in SaveMessage — so we never fire
+		// ChatUpdatedEvent for them, which would create ghost chats in the TUI.
+		if v.Info.Chat.Server == types.BroadcastServer || v.Info.Chat.Server == types.NewsletterServer {
+			log.Printf("[msg] skip jid=%s id=%s reason=broadcast_or_newsletter", rawJID, v.Info.ID)
+			return
+		}
+
 		if rxn := v.Message.GetReactionMessage(); rxn != nil {
 			targetID := rxn.GetKey().GetID()
 			emoji := rxn.GetText()
@@ -118,6 +126,7 @@ func (c *Client) handleEvent(raw interface{}) {
 		}
 
 		msg := messageFromEvent(v)
+		c.enrichMessage(&msg, v.Message)
 		if msg.Content == "" {
 			log.Printf("[msg] skip jid=%s id=%s from=%s(%s) reason=no_text type=%s",
 				rawJID, v.Info.ID, v.Info.Sender.User, v.Info.PushName, msgType(v))
@@ -217,7 +226,9 @@ func (c *Client) handleEvent(raw interface{}) {
 		}
 		for _, conv := range convos {
 			chatJIDStr := normJID[conv.GetID()]
-			msgs := messagesFromHistorySync(chatJIDStr, chatNames[chatJIDStr], conv.GetMessages())
+			msgs := messagesFromHistorySync(chatJIDStr, chatNames[chatJIDStr], func(jid types.JID) string {
+				return c.nameForJID(jid, "")
+			}, conv.GetMessages())
 			chatName := chatNames[chatJIDStr]
 			for _, msg := range msgs {
 				if err := c.store.SaveMessage(ctx, msg, chatName); err != nil {

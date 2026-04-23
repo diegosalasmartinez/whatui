@@ -11,7 +11,8 @@ import (
 
 // messagesFromHistorySync extracts text messages from a conversation's history payload.
 // chatName is the resolved display name for the conversation (used as sender name in DMs).
-func messagesFromHistorySync(chatJID, chatName string, histMsgs []*waHistorySync.HistorySyncMsg) []Message {
+// nameLookup resolves a JID to a display name (used for quoted senders and @mentions).
+func messagesFromHistorySync(chatJID, chatName string, nameLookup func(types.JID) string, histMsgs []*waHistorySync.HistorySyncMsg) []Message {
 	if chatJID == "status@broadcast" {
 		return nil
 	}
@@ -46,6 +47,20 @@ func messagesFromHistorySync(chatJID, chatName string, histMsgs []*waHistorySync
 			}
 		}
 		quotedID, quotedContent, quotedSender := extractQuote(webMsg.GetMessage())
+		if quotedSender != "" && nameLookup != nil {
+			if jid, err := types.ParseJID(quotedSender); err == nil {
+				quotedSender = nameLookup(jid)
+			}
+		}
+		// Replace @phone mentions with @name in content.
+		if nameLookup != nil {
+			for _, jidStr := range extractMentionedJIDs(webMsg.GetMessage()) {
+				if jid, err := types.ParseJID(jidStr); err == nil {
+					name := nameLookup(jid)
+					content = strings.ReplaceAll(content, "@"+jid.User, "@"+name)
+				}
+			}
+		}
 		msgs = append(msgs, Message{
 			ID:            webMsg.GetKey().GetID(),
 			ChatJID:       chatJID,

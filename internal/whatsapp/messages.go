@@ -3,7 +3,6 @@ package whatsapp
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -123,13 +122,20 @@ func extractQuote(msg *waE2E.Message) (quotedID, quotedContent, quotedSender str
 	}
 	quotedID = ctx.GetStanzaID()
 	quotedContent = extractText(ctx.GetQuotedMessage())
-	if p := ctx.GetParticipant(); p != "" {
-		// Participant is a full JID; take just the user part (phone number).
-		// The DB JOIN in LoadMessages will replace this with the stored sender_name
-		// for messages already in the local DB.
-		quotedSender = strings.SplitN(p, "@", 2)[0]
-	}
+	// Return full JID so the caller can resolve it to a display name.
+	quotedSender = ctx.GetParticipant()
 	return
+}
+
+// extractMentionedJIDs returns the list of JIDs mentioned (@tagged) in a message.
+func extractMentionedJIDs(msg *waE2E.Message) []string {
+	if msg == nil {
+		return nil
+	}
+	if ext := msg.GetExtendedTextMessage(); ext != nil {
+		return ext.GetContextInfo().GetMentionedJID()
+	}
+	return nil
 }
 
 // messageFromEvent converts a whatsmeow Message event to our Message type.
