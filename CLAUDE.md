@@ -81,8 +81,11 @@ messages per chat on every insert — the DB is bounded, not an infinite log.
 | `j` / `k` | move down/up in focused panel |
 | `enter` | load messages for selected chat |
 | `g` / `G` | top / bottom |
+| `/` | search chats |
 | `i` | enter insert mode (compose) |
 | `q` / `:q` | quit |
+
+**Search mode:** type to filter chats by name, `↑`/`↓` to move through results, `enter` to open, `esc` to cancel. `j`/`k` are query text here, not navigation.
 
 **Insert mode:** `esc` to cancel, `enter` to send.
 

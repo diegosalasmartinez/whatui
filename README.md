@@ -73,8 +73,18 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 | `j` / `k` | Move down / up |
 | `enter` | Open selected chat |
 | `g` / `G` | Top / bottom |
+| `/` | Search chats |
 | `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
+
+### Search mode
+
+| Key | Action |
+|-----|--------|
+| _type_ | Filter chats by name |
+| `↑` / `↓` | Move through results |
+| `enter` | Open selected chat |
+| `esc` | Cancel search |
 
 ### Insert mode
 
