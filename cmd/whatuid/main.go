@@ -66,6 +66,10 @@ func main() {
 	}
 
 	if !wasPaired {
+		if !client.IsPaired() {
+			fmt.Fprintln(os.Stderr, "\nPairing did not complete — no device was linked. Run 'make pair' and scan the QR again.")
+			os.Exit(1)
+		}
 		fmt.Println("\nPaired successfully! Run 'make install' then 'whatui'.")
 		return
 	}
