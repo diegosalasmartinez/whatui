@@ -76,6 +76,8 @@ func main() {
 
 	// Merge any existing @lid chats into their phone-JID equivalents.
 	client.CleanupLIDChats(ctx)
+	// Backfill group sender names left as bare numbers by an earlier history sync.
+	client.BackfillGroupSenderNames(ctx)
 
 	<-ctx.Done()
 	log.Println("daemon exiting")

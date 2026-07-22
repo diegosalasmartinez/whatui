@@ -37,9 +37,12 @@ func messagesFromHistorySync(chatJID, chatName string, nameLookup func(types.JID
 			senderName = "You"
 		} else if senderName == "" {
 			// For DMs the only other participant is the contact — use the chat name.
-			// For groups fall back to the phone number from the sender JID.
 			if isDM && chatName != "" {
 				senderName = chatName
+			} else if jid, err := types.ParseJID(sender); err == nil && nameLookup != nil {
+				// For groups resolve the participant JID (often a @lid) through
+				// lid_map + the contact store instead of showing the raw number.
+				senderName = nameLookup(jid)
 			} else if atIdx := strings.Index(sender, "@"); atIdx > 0 {
 				senderName = sender[:atIdx]
 			} else {

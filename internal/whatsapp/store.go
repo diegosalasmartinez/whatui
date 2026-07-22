@@ -213,6 +213,39 @@ func (s *store) LoadReactionsForChat(ctx context.Context, chatJID string) (map[s
 	return result, rows.Err()
 }
 
+// GroupSenderJIDs returns distinct sender JIDs in group chats whose stored
+// sender_name is still a bare number — i.e. was never resolved to a contact.
+func (s *store) GroupSenderJIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT sender FROM messages
+		WHERE chat_jid LIKE '%@g.us' AND is_from_me = 0
+		  AND sender_name GLOB '[0-9]*'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var senders []string
+	for rows.Next() {
+		var sender string
+		if err := rows.Scan(&sender); err != nil {
+			return nil, err
+		}
+		senders = append(senders, sender)
+	}
+	return senders, rows.Err()
+}
+
+// UpdateSenderName sets the display name for every stored message from a sender.
+func (s *store) UpdateSenderName(ctx context.Context, sender, name string) (int64, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE messages SET sender_name = ? WHERE sender = ? AND sender_name != ?`,
+		name, sender, name)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // LoadChats returns all chats sorted by most recent first.
 func (s *store) LoadChats(ctx context.Context) ([]Chat, error) {
 	rows, err := s.db.QueryContext(ctx, `

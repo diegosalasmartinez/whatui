@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/diegosalas/whatui/internal/paths"
 	_ "github.com/mattn/go-sqlite3"
@@ -136,6 +137,41 @@ func (c *Client) CleanupLIDChats(ctx context.Context) {
 	}
 }
 
+// BackfillGroupSenderNames re-resolves group sender names left as bare numbers
+// by a history sync that ran before LID→phone→contact resolution existed. Runs
+// once at startup, like CleanupLIDChats. Only overwrites a number with a real
+// name (one containing a letter); senders that stay unresolved keep their number.
+func (c *Client) BackfillGroupSenderNames(ctx context.Context) {
+	senders, err := c.store.GroupSenderJIDs(ctx)
+	if err != nil {
+		log.Printf("backfill sender names: load: %v", err)
+		return
+	}
+	updated := 0
+	for _, sender := range senders {
+		jid, err := types.ParseJID(sender)
+		if err != nil {
+			continue
+		}
+		name := c.nameForJID(jid, "")
+		if strings.IndexFunc(name, unicode.IsLetter) < 0 {
+			continue // still no real name — leave the number
+		}
+		n, err := c.store.UpdateSenderName(ctx, sender, name)
+		if err != nil {
+			log.Printf("backfill: update %s: %v", sender, err)
+			continue
+		}
+		if n > 0 {
+			updated++
+			log.Printf("backfill: %s → %q (%d msgs)", sender, name, n)
+		}
+	}
+	if updated > 0 {
+		log.Printf("backfill: resolved %d group sender(s) to names", updated)
+	}
+}
+
 // MarkSent records a message ID we sent so the incoming WhatsApp echo can be suppressed.
 // The record auto-expires after 30 s — enough time for the echo to arrive.
 func (c *Client) MarkSent(id string) {
@@ -182,6 +218,12 @@ func (c *Client) WAC() *whatsmeow.Client {
 // For DMs it checks the contact store. For groups it fetches the group subject.
 // pushName is optional — pass the value from the message event for DMs, "" otherwise.
 func (c *Client) nameForJID(jid types.JID, pushName string) string {
+	// LIDs are privacy aliases; resolve to the phone JID first so the contact
+	// store (keyed by phone number) can be consulted instead of falling back to
+	// the opaque LID number.
+	if jid.Server == types.HiddenUserServer {
+		jid = c.normalizeJID(context.Background(), jid)
+	}
 	if v, ok := c.nameCache.Load(jid.String()); ok {
 		if name, ok := v.(string); ok {
 			return name
