@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/diegosalas/whatui/internal/paths"
 	_ "github.com/mattn/go-sqlite3"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -26,7 +27,7 @@ type Client struct {
 }
 
 func NewClient() (*Client, error) {
-	container, err := sqlstore.New(context.Background(), "sqlite3", "file:whatui.db?_foreign_keys=on", waLog.Noop)
+	container, err := sqlstore.New(context.Background(), "sqlite3", "file:"+paths.Data("whatui.db")+"?_foreign_keys=on", waLog.Noop)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
 	}
@@ -36,7 +37,7 @@ func NewClient() (*Client, error) {
 		return nil, fmt.Errorf("get device: %w", err)
 	}
 
-	st, err := openStore("whatui-data.db")
+	st, err := openStore(paths.Data("whatui-data.db"))
 	if err != nil {
 		return nil, fmt.Errorf("open data store: %w", err)
 	}

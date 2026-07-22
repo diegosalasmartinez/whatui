@@ -3,7 +3,10 @@ BINARY  = whatui
 LABEL   = com.$(USER).whatuid
 PLIST   = $(HOME)/Library/LaunchAgents/$(LABEL).plist
 BINDIR ?= $(HOME)/.local/bin
-DIR     = $(CURDIR)
+# Runtime data (databases, config, log) lives here — outside the source tree and
+# outside TCC-protected ~/Documents so the launchd agent can read it. Override
+# with WHATUI_DATA_DIR (the daemon honors the same variable).
+DATADIR ?= $(HOME)/.whatui
 
 .PHONY: build install pair update uninstall logs
 
@@ -11,20 +14,27 @@ build:
 	go build -o $(DAEMON) ./cmd/whatuid/
 	go build -o $(BINARY) ./cmd/whatui/
 
-pair: build
+# Seed the user's config into the data dir on first run; never clobber an edited one.
+$(DATADIR)/config.toml:
+	mkdir -p "$(DATADIR)"
+	cp config.toml "$(DATADIR)/config.toml"
+
+pair: build $(DATADIR)/config.toml
 	@echo "Linking WhatsApp account — scan the QR code with your phone."
 	@echo "WhatsApp → Settings → Linked Devices → Link a Device"
 	@echo ""
-	./$(DAEMON)
+	WHATUI_DATA_DIR="$(DATADIR)" ./$(DAEMON)
 
-install: build
-	mkdir -p $(BINDIR)
+install: build $(DATADIR)/config.toml
+	mkdir -p $(BINDIR) "$(DATADIR)"
 	cp $(BINARY) $(BINDIR)/$(BINARY)
-	sed 's|__DIR__|$(DIR)|g; s|__LABEL__|$(LABEL)|g' support/daemon.plist.tmpl > $(PLIST)
+	cp $(DAEMON) $(BINDIR)/$(DAEMON)
+	sed 's|__BIN__|$(BINDIR)/$(DAEMON)|g; s|__DATADIR__|$(DATADIR)|g; s|__LABEL__|$(LABEL)|g' support/daemon.plist.tmpl > $(PLIST)
 	-launchctl unload $(PLIST) 2>/dev/null
 	launchctl load $(PLIST)
 	@echo ""
 	@echo "Installed. Daemon is running in the background."
+	@echo "  Data directory: $(DATADIR)"
 	@echo ""
 	@if ! echo "$(PATH)" | tr ':' '\n' | grep -qx "$(BINDIR)"; then \
 		echo "  $(BINDIR) is not in your PATH. Add it:"; \
@@ -35,14 +45,15 @@ install: build
 
 update: build
 	cp $(BINARY) $(BINDIR)/$(BINARY)
+	cp $(DAEMON) $(BINDIR)/$(DAEMON)
 	-launchctl unload $(PLIST) 2>/dev/null
 	launchctl load $(PLIST)
 	@echo "Updated and daemon restarted."
 
 uninstall:
 	-launchctl unload $(PLIST) 2>/dev/null
-	rm -f $(PLIST) $(BINDIR)/$(BINARY)
-	@echo "Uninstalled. Databases (whatui.db, whatui-data.db) left in place."
+	rm -f $(PLIST) $(BINDIR)/$(BINARY) $(BINDIR)/$(DAEMON)
+	@echo "Uninstalled. Data directory left in place: $(DATADIR)"
 
 logs:
-	tail -f $(DIR)/whatuid.log
+	tail -f "$(DATADIR)/whatuid.log"

@@ -13,11 +13,12 @@ import (
 	"github.com/diegosalas/whatui/internal/config"
 	"github.com/diegosalas/whatui/internal/ipc"
 	"github.com/diegosalas/whatui/internal/notify"
+	"github.com/diegosalas/whatui/internal/paths"
 	"github.com/diegosalas/whatui/internal/whatsapp"
 )
 
 func main() {
-	f, err := os.OpenFile("whatuid.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	f, err := os.OpenFile(paths.Data("whatuid.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to open log file: %v\n", err)
 		os.Exit(1)
@@ -27,7 +28,7 @@ func main() {
 	log.SetFlags(log.Ltime | log.Lshortfile)
 	log.Println("starting whatuid daemon")
 
-	cfg, err := config.Load("config.toml")
+	cfg, err := config.Load(paths.Data("config.toml"))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
 		os.Exit(1)
