@@ -80,7 +80,7 @@ type App struct {
 func NewApp(client *ipc.Client) App {
 	return App{
 		client:   client,
-		chatList: chatList{focused: true},
+		chatList: chatList{focused: true, unread: make(map[string]bool)},
 		msgPane:  messagePane{},
 		inputBox: newInputBox(),
 		statusBar: statusBar{
@@ -121,6 +121,11 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		wasEmpty := len(a.chatList.chats) == 0
 		for _, chat := range msg.chats {
 			a.upsertChat(chat)
+			// Seed the unread indicator from what WhatsApp reports, but never
+			// re-flag a chat the user already opened this session.
+			if _, tracked := a.chatList.unread[chat.JID]; !tracked {
+				a.chatList.unread[chat.JID] = chat.UnreadCount > 0
+			}
 		}
 		cmds := []tea.Cmd{waitForEvent(a.client.Events())}
 		if wasEmpty {
@@ -132,6 +137,9 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.msg.ChatJID == a.activeChatJID {
 			a.msgPane.appendMessage(msg.msg)
 			a.msgPane.bottom()
+		} else if !msg.msg.IsFromMe {
+			// An incoming message in a chat we're not looking at: flag it.
+			a.chatList.unread[msg.msg.ChatJID] = true
 		}
 		return a, waitForEvent(a.client.Events())
 
@@ -142,6 +150,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case messagesLoaded:
 		a.msgPane.setMessages(msg.messages)
 		a.activeChatJID = msg.chatJID
+		a.chatList.unread[msg.chatJID] = false // opening a chat marks it read
 		return a, waitForEvent(a.client.Events())
 
 	case reactionReceived:

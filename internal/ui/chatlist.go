@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/diegosalas/whatui/internal/ipc"
@@ -11,7 +10,8 @@ import (
 type chatList struct {
 	chats   []ipc.Chat
 	cursor  int
-	query   string // active filter; empty = show all
+	query   string          // active filter; empty = show all
+	unread  map[string]bool // chat JID → has unread messages
 	focused bool
 	height  int
 	width   int
@@ -124,9 +124,9 @@ func (cl chatList) view() string {
 
 		badge := ""
 		badgeW := 0
-		if chat.UnreadCount > 0 {
-			badge = styleUnreadBadge.Render(fmt.Sprintf(" %d", chat.UnreadCount))
-			badgeW = 1 + len(fmt.Sprintf("%d", chat.UnreadCount))
+		if cl.unread[chat.JID] {
+			badge = styleUnreadBadge.Render(" ●")
+			badgeW = 2 // leading space + dot glyph
 		}
 
 		available := nameWidth - badgeW
