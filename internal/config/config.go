@@ -10,6 +10,15 @@ type Config struct {
 	Theme         string              `toml:"theme"`
 	Keybinds      map[string]string   `toml:"keybinds"`
 	Notifications NotificationsConfig `toml:"notifications"`
+	AutoReplies   []AutoReplyRule     `toml:"auto_reply"`
+}
+
+// AutoReplyRule fires an automatic reply when a message from Contact contains
+// any of the Triggers (case-insensitive substring match).
+type AutoReplyRule struct {
+	Contact  string   `toml:"contact"`  // display name, case-insensitive
+	Triggers []string `toml:"triggers"` // any match fires the reply
+	Response string   `toml:"response"`
 }
 
 type NotificationsConfig struct {

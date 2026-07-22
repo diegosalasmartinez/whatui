@@ -47,7 +47,7 @@ func main() {
 	interval := time.Duration(cfg.Notifications.IntervalMinutes) * time.Minute
 	notifier := notify.New(cfg.Notifications.Contacts, interval, cfg.Notifications.ActiveFrom, cfg.Notifications.ActiveUntil)
 
-	srv := ipc.NewServer(client, notifier)
+	srv := ipc.NewServer(client, notifier, cfg.AutoReplies)
 
 	// Start the socket before Connect() so the TUI can connect and receive the
 	// QR code event while pairing is in progress.

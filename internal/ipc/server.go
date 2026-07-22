@@ -7,19 +7,22 @@ import (
 	"log"
 	"net"
 	"os"
+	"strings"
 	"sync"
 
+	"github.com/diegosalas/whatui/internal/config"
 	"github.com/diegosalas/whatui/internal/notify"
 	"github.com/diegosalas/whatui/internal/whatsapp"
 )
 
 // Server bridges whatsapp.Client events to connected TUI clients over a Unix socket.
 type Server struct {
-	wac       *whatsapp.Client
-	notifier  *notify.Notifier
-	mu        sync.Mutex
-	clients   map[*serverConn]struct{}
-	pendingQR string // non-empty while waiting for the user to scan the QR code
+	wac         *whatsapp.Client
+	notifier    *notify.Notifier
+	autoReplies []config.AutoReplyRule
+	mu          sync.Mutex
+	clients     map[*serverConn]struct{}
+	pendingQR   string // non-empty while waiting for the user to scan the QR code
 }
 
 type serverConn struct {
@@ -27,11 +30,12 @@ type serverConn struct {
 	sendCh chan Event
 }
 
-func NewServer(wac *whatsapp.Client, notifier *notify.Notifier) *Server {
+func NewServer(wac *whatsapp.Client, notifier *notify.Notifier, autoReplies []config.AutoReplyRule) *Server {
 	return &Server{
-		wac:      wac,
-		notifier: notifier,
-		clients:  make(map[*serverConn]struct{}),
+		wac:         wac,
+		notifier:    notifier,
+		autoReplies: autoReplies,
+		clients:     make(map[*serverConn]struct{}),
 	}
 }
 
@@ -99,7 +103,37 @@ func (s *Server) pumpEvents(ctx context.Context) {
 					s.notifier.OnOutgoing(evt.Message.ChatJID)
 				} else {
 					s.notifier.OnIncoming(evt.Message.ChatJID, evt.Message.SenderName)
+					s.checkAutoReply(evt.Message)
 				}
+			}
+		}
+	}
+}
+
+// checkAutoReply fires the first matching auto-reply rule for an incoming message.
+func (s *Server) checkAutoReply(msg *Message) {
+	senderLower := strings.ToLower(msg.SenderName)
+	contentLower := strings.ToLower(msg.Content)
+	for _, rule := range s.autoReplies {
+		if !strings.Contains(senderLower, strings.ToLower(rule.Contact)) {
+			continue
+		}
+		for _, trigger := range rule.Triggers {
+			if strings.Contains(contentLower, strings.ToLower(trigger)) {
+				log.Printf("[auto-reply] matched rule contact=%q trigger=%q jid=%s", rule.Contact, trigger, msg.ChatJID)
+				go func(jid, response string) {
+					sent, err := s.wac.Send(context.Background(), jid, response)
+					if err != nil {
+						log.Printf("[auto-reply] send failed: %v", err)
+						return
+					}
+					s.wac.MarkSent(sent.ID)
+					s.notifier.OnOutgoing(jid)
+					if err := s.wac.SaveSentMessage(context.Background(), sent); err != nil {
+						log.Printf("[auto-reply] save failed: %v", err)
+					}
+				}(msg.ChatJID, rule.Response)
+				return // only fire one rule per message
 			}
 		}
 	}
