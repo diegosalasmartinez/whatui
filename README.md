@@ -12,7 +12,7 @@ Two binaries run side by side:
 ## Requirements
 
 - macOS (uses launchd for the daemon)
-- Go 1.21+
+- Go 1.25+
 - Xcode command line tools (needed for SQLite's CGO dependency): `xcode-select --install`
 - A WhatsApp account
 
@@ -34,7 +34,7 @@ If `~/.local/bin` is not in your `PATH`, the installer will print the one-liner 
 make pair
 ```
 
-A QR code appears directly in your terminal. In WhatsApp: **Settings → Linked Devices → Link a Device** and scan it. Once paired, press `Ctrl+C`.
+A QR code appears directly in your terminal. In WhatsApp: **Settings → Linked Devices → Link a Device** and scan it. The command exits on its own once pairing succeeds.
 
 Then start the background daemon and open the TUI:
 
@@ -60,7 +60,7 @@ Rebuilds both binaries and restarts the daemon.
 make uninstall
 ```
 
-Stops and removes the daemon service and the `whatui` binary. Your databases (`whatui.db`, `whatui-data.db`) are left in place.
+Stops and removes the daemon service and both binaries. Your data directory (`~/.whatui`) is left in place.
 
 ## Keybindings
 
@@ -85,18 +85,25 @@ Stops and removes the daemon service and the `whatui` binary. Your databases (`w
 
 ## Configuration
 
-Copy or edit `config.toml` in the project directory:
+Edit `~/.whatui/config.toml` (seeded from the repo's `config.toml` on first install):
 
 ```toml
-theme = "dark"   # dark | light | catppuccin | gruvbox
+theme = "dark"
 
 [notifications]
 # Repeat a macOS notification + sound until you reply to these contacts.
 # Match is by display name (case-insensitive). Works through Focus/DND via afplay.
-contacts = ["Marcia"]
+contacts = ["Mom"]
 interval_minutes = 5
 active_from  = "11:00"  # don't notify before this time
 active_until = "00:00"  # don't notify after this time (00:00 = midnight)
+
+# Auto-reply when a message from a contact contains any trigger word.
+# Repeat [[auto_reply]] for more rules; the first match wins.
+[[auto_reply]]
+contact  = "Alex"
+triggers = ["lunch", "food", "hungry"]
+response = "on my way"
 ```
 
 After editing, restart the daemon: `make update`
@@ -119,10 +126,16 @@ support/
 
 ## Data
 
-Two SQLite databases live in the project directory:
+Everything lives in `~/.whatui` (override with the `WHATUI_DATA_DIR` environment
+variable). It stays out of `~/Documents` so the launchd daemon isn't blocked by
+macOS file-access protections.
 
 - `whatui.db` — WhatsApp session/device state. Do not delete (requires re-pairing).
 - `whatui-data.db` — chats and messages. Safe to delete for a fresh start.
+- `config.toml`, `whatuid.log`
+
+Message history is capped at the 100 most recent messages per chat, so the
+database stays small instead of growing without bound.
 
 ## Roadmap
 

@@ -56,10 +56,19 @@ The `ui` package imports only `ipc`, never `whatsapp`.
 
 ## Databases
 
+All runtime files (databases, `config.toml`, `whatuid.log`) live in the **data
+directory** — `~/.whatui` by default, overridable via the `WHATUI_DATA_DIR` env
+var. Paths are resolved by `internal/paths`. This lives outside `~/Documents` on
+purpose: that folder is TCC-protected on macOS, and a launchd agent can't read it
+without a Full Disk Access grant. `internal/ui` never touches the DB (socket only).
+
 | File | Purpose |
 |------|---------|
-| `whatui.db` | whatsmeow device/session store (do not touch manually) |
-| `whatui-data.db` | app store: `chats` + `messages` tables |
+| `~/.whatui/whatui.db` | whatsmeow device/session store (do not touch manually) |
+| `~/.whatui/whatui-data.db` | app store: `chats` + `messages` tables |
+
+**Message retention:** `store.go` self-prunes to `MessageLimit` (100) newest
+messages per chat on every insert — the DB is bounded, not an infinite log.
 
 `messages` schema: `(id, chat_jid) PK, sender, sender_name, content, timestamp, is_from_me, quoted_id`
 `chats` schema: `jid PK, name, last_message, last_message_at, unread_count`
@@ -141,7 +150,7 @@ launchctl list | grep whatuid                                           # check
 
 ## Current State
 
-**Working:** QR auth, real-time message receive, send plain text, chat list with unread badges, message history (last 200), vi navigation, SQLite persistence, display names (SenderName), daemon+TUI split via Unix socket IPC.
+**Working:** QR auth, real-time message receive, send plain text, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
 
 **Not yet implemented:**
 - Theme switching (config field exists, styles not wired)
@@ -149,6 +158,4 @@ launchctl list | grep whatuid                                           # check
 - Media messages (images, stickers, audio, etc.)
 - Group member info
 - Read receipts / typing indicators
-- Message reactions
 - Search
-- Custom actions / hooks on message patterns (extension point is `ipc/server.go dispatch()`)
