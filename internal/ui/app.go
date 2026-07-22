@@ -240,13 +240,15 @@ func (a *App) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.chatList.cursor = 0
 		}
 		return a, nil
-	case "j":
+	case "down":
 		a.chatList.moveDown()
 		return a, nil
-	case "k":
+	case "up":
 		a.chatList.moveUp()
 		return a, nil
 	default:
+		// Everything else is query text — including j/k, which only navigate
+		// in normal mode. Use the arrow keys to move through results here.
 		if !msg.Alt && len(msg.Runes) > 0 {
 			a.chatList.query += string(msg.Runes)
 			a.statusBar.query = a.chatList.query
