@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
 )
 
 // Client wraps whatsmeow and exposes a clean API to the rest of the app.
@@ -169,6 +172,87 @@ func (c *Client) BackfillGroupSenderNames(ctx context.Context) {
 	}
 	if updated > 0 {
 		log.Printf("backfill: resolved %d group sender(s) to names", updated)
+	}
+}
+
+// DownloadMediaToFile downloads the original media for a stored message,
+// decrypts it, writes it into the data dir's media/ folder, and returns the
+// file path. The message's marshaled proto (kept at save time) carries the
+// media keys and location needed to fetch it from WhatsApp's servers.
+func (c *Client) DownloadMediaToFile(ctx context.Context, chatJID, msgID string) (string, error) {
+	mediaType, rawProto, err := c.store.MediaForMessage(ctx, chatJID, msgID)
+	if err != nil {
+		return "", fmt.Errorf("load media: %w", err)
+	}
+	if len(rawProto) == 0 {
+		return "", fmt.Errorf("no downloadable media stored for this message")
+	}
+	var m waE2E.Message
+	if err := proto.Unmarshal(rawProto, &m); err != nil {
+		return "", fmt.Errorf("decode media proto: %w", err)
+	}
+
+	var dl whatsmeow.DownloadableMessage
+	var mime string
+	switch mediaType {
+	case "image":
+		if img := m.GetImageMessage(); img != nil {
+			dl, mime = img, img.GetMimetype()
+		}
+	case "video":
+		if vid := m.GetVideoMessage(); vid != nil {
+			dl, mime = vid, vid.GetMimetype()
+		}
+	}
+	if dl == nil {
+		return "", fmt.Errorf("unsupported or missing media (%q)", mediaType)
+	}
+
+	data, err := c.wac.Download(ctx, dl)
+	if err != nil {
+		return "", fmt.Errorf("download: %w", err)
+	}
+
+	dir := paths.Data("media")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, sanitizeFilename(msgID)+extForMedia(mime, mediaType))
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// sanitizeFilename keeps only characters safe for a filename, replacing the rest.
+func sanitizeFilename(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			return r
+		default:
+			return '_'
+		}
+	}, s)
+}
+
+// extForMedia picks a file extension from the MIME type, falling back by kind.
+func extForMedia(mime, mediaType string) string {
+	switch {
+	case strings.Contains(mime, "png"):
+		return ".png"
+	case strings.Contains(mime, "webp"):
+		return ".webp"
+	case strings.Contains(mime, "gif"):
+		return ".gif"
+	case strings.Contains(mime, "mp4"):
+		return ".mp4"
+	case strings.Contains(mime, "jpeg"), strings.Contains(mime, "jpg"):
+		return ".jpg"
+	case mediaType == "video":
+		return ".mp4"
+	default:
+		return ".jpg"
 	}
 }
 

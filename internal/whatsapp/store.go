@@ -52,6 +52,8 @@ func (s *store) migrate() error {
 			quoted_id      TEXT NOT NULL DEFAULT '',
 			quoted_content TEXT NOT NULL DEFAULT '',
 			quoted_sender  TEXT NOT NULL DEFAULT '',
+			media_type     TEXT NOT NULL DEFAULT '',
+			media_proto    BLOB,
 			PRIMARY KEY (id, chat_jid)
 		);
 		CREATE INDEX IF NOT EXISTS messages_chat_jid ON messages(chat_jid, timestamp);
@@ -71,6 +73,8 @@ func (s *store) migrate() error {
 	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN sender_name    TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN quoted_content TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN quoted_sender  TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN media_type     TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN media_proto    BLOB`)
 
 	// Remove story-only chats: no last message and no stored messages means the
 	// conversation only had story views/reactions with no displayable text.
@@ -129,11 +133,11 @@ func (s *store) SaveMessage(ctx context.Context, msg Message, chatName string) e
 	defer tx.Rollback()
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id, quoted_content, quoted_sender)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT OR IGNORE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id, quoted_content, quoted_sender, media_type, media_proto)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		msg.ID, msg.ChatJID, msg.Sender, msg.SenderName, msg.Content,
 		msg.Timestamp.Unix(), boolToInt(msg.IsFromMe), msg.QuotedID,
-		msg.QuotedContent, msg.QuotedSender,
+		msg.QuotedContent, msg.QuotedSender, msg.MediaType, msg.MediaProto,
 	)
 	if err != nil {
 		return err
@@ -279,10 +283,11 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT m.id, m.chat_jid, m.sender, m.sender_name, m.content, m.timestamp, m.is_from_me, m.quoted_id,
 		       CASE WHEN m.quoted_content != '' THEN m.quoted_content ELSE COALESCE(q.content, '') END,
-		       COALESCE(NULLIF(q.sender_name, ''), NULLIF(m.quoted_sender, ''), '')
+		       COALESCE(NULLIF(q.sender_name, ''), NULLIF(m.quoted_sender, ''), ''),
+		       m.media_type
 		FROM (
 			SELECT id, chat_jid, sender, sender_name, content, timestamp, is_from_me,
-			       quoted_id, quoted_content, quoted_sender
+			       quoted_id, quoted_content, quoted_sender, media_type
 			FROM messages
 			WHERE chat_jid = ?
 			ORDER BY timestamp DESC
@@ -301,7 +306,7 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 		var ts int64
 		var fromMe int
 		if err := rows.Scan(&m.ID, &m.ChatJID, &m.Sender, &m.SenderName, &m.Content, &ts, &fromMe,
-			&m.QuotedID, &m.QuotedContent, &m.QuotedSender); err != nil {
+			&m.QuotedID, &m.QuotedContent, &m.QuotedSender, &m.MediaType); err != nil {
 			return nil, err
 		}
 		m.Timestamp = time.Unix(ts, 0)
@@ -309,6 +314,17 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 		msgs = append(msgs, m)
 	}
 	return msgs, rows.Err()
+}
+
+// MediaForMessage returns the stored media type and marshaled proto for a
+// message, used to download the original media on demand.
+func (s *store) MediaForMessage(ctx context.Context, chatJID, id string) (string, []byte, error) {
+	var mediaType string
+	var mediaProto []byte
+	err := s.db.QueryRowContext(ctx,
+		`SELECT media_type, media_proto FROM messages WHERE id = ? AND chat_jid = ?`,
+		id, chatJID).Scan(&mediaType, &mediaProto)
+	return mediaType, mediaProto, err
 }
 
 // MergeChatJID moves all messages from fromJID into toJID and deletes the

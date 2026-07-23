@@ -2,6 +2,7 @@ package ui
 
 import (
 	"log"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,10 @@ type reactionReceived struct {
 	messageID string
 	reactions map[string]int
 }
+type mediaReady struct {
+	path string
+	err  string
+}
 type unknownEvent struct{}
 type daemonDisconnected struct{}
 type reconnectFailed struct{}
@@ -56,6 +61,8 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 			return messagesLoaded{chatJID: evt.ChatJID, messages: evt.Messages}
 		case ipc.EvtReaction:
 			return reactionReceived{chatJID: evt.ChatJID, messageID: evt.MessageID, reactions: evt.Reactions}
+		case ipc.EvtMediaReady:
+			return mediaReady{path: evt.Path, err: evt.Error}
 		default:
 			log.Printf("ui: unhandled event type %q", evt.Type)
 			return unknownEvent{}
@@ -136,7 +143,6 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case msgReceived:
 		if msg.msg.ChatJID == a.activeChatJID {
 			a.msgPane.appendMessage(msg.msg)
-			a.msgPane.bottom()
 		} else if !msg.msg.IsFromMe {
 			// An incoming message in a chat we're not looking at: flag it.
 			a.chatList.unread[msg.msg.ChatJID] = true
@@ -163,6 +169,14 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return a, waitForEvent(a.client.Events())
+
+	case mediaReady:
+		if msg.err != "" {
+			a.statusBar.notice = "media: " + msg.err
+			return a, waitForEvent(a.client.Events())
+		}
+		a.statusBar.notice = ""
+		return a, tea.Batch(waitForEvent(a.client.Events()), openFile(msg.path))
 
 	case unknownEvent:
 		return a, waitForEvent(a.client.Events())
@@ -313,29 +327,33 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if a.focus == panelChats {
 			a.chatList.moveDown()
 		} else {
-			a.msgPane.scrollDown()
+			a.msgPane.selectDown()
 		}
 	case "k":
 		if a.focus == panelChats {
 			a.chatList.moveUp()
 		} else {
-			a.msgPane.scrollUp()
+			a.msgPane.selectUp()
 		}
 	case "enter":
 		if a.focus == panelChats {
 			return a, sendLoadMessages(a.client, a.chatList.selectedJID())
 		}
+		if m, ok := a.msgPane.selectedMessage(); ok && m.MediaType != "" {
+			a.statusBar.notice = "opening " + m.MediaType + "…"
+			return a, sendDownloadMedia(a.client, m.ChatJID, m.ID)
+		}
 	case "g":
 		if a.focus == panelChats {
 			a.chatList.top()
 		} else {
-			a.msgPane.top()
+			a.msgPane.selectTop()
 		}
 	case "G":
 		if a.focus == panelChats {
 			a.chatList.bottom()
 		} else {
-			a.msgPane.bottom()
+			a.msgPane.selectBottom()
 		}
 	}
 	return a, nil
@@ -363,6 +381,27 @@ func sendLoadMessages(client *ipc.Client, chatJID string) tea.Cmd {
 	return func() tea.Msg {
 		if err := client.SendCommand(ipc.Command{Type: ipc.CmdLoadMessages, ChatJID: chatJID}); err != nil {
 			log.Printf("ui: sendLoadMessages %s: %v", chatJID, err)
+		}
+		return nil
+	}
+}
+
+// sendDownloadMedia asks the daemon to download a message's original media.
+// The daemon replies asynchronously with an EvtMediaReady carrying the path.
+func sendDownloadMedia(client *ipc.Client, chatJID, msgID string) tea.Cmd {
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{Type: ipc.CmdDownloadMedia, ChatJID: chatJID, MessageID: msgID}); err != nil {
+			log.Printf("ui: sendDownloadMedia %s: %v", msgID, err)
+		}
+		return nil
+	}
+}
+
+// openFile opens a local file in the OS default application (macOS `open`).
+func openFile(path string) tea.Cmd {
+	return func() tea.Msg {
+		if err := exec.Command("open", path).Start(); err != nil {
+			log.Printf("ui: open %s: %v", path, err)
 		}
 		return nil
 	}

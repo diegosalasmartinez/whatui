@@ -27,21 +27,24 @@ type Message struct {
 	QuotedContent string         `json:"quotedContent,omitempty"`
 	QuotedSender  string         `json:"quotedSender,omitempty"`
 	Reactions     map[string]int `json:"reactions,omitempty"` // emoji → count
+	MediaType     string         `json:"mediaType,omitempty"` // "image"/"video" if downloadable, else ""
 }
 
 // ---- Commands: TUI → Daemon ----
 
 type Command struct {
-	Type    string `json:"type"`
-	ChatJID string `json:"chatJID,omitempty"`
-	JID     string `json:"jid,omitempty"`
-	Text    string `json:"text,omitempty"`
+	Type      string `json:"type"`
+	ChatJID   string `json:"chatJID,omitempty"`
+	JID       string `json:"jid,omitempty"`
+	Text      string `json:"text,omitempty"`
+	MessageID string `json:"messageID,omitempty"` // for downloadMedia
 }
 
 const (
-	CmdLoadChats    = "loadChats"
-	CmdLoadMessages = "loadMessages"
-	CmdSend         = "send"
+	CmdLoadChats     = "loadChats"
+	CmdLoadMessages  = "loadMessages"
+	CmdSend          = "send"
+	CmdDownloadMedia = "downloadMedia"
 )
 
 // ---- Events: Daemon → TUI ----
@@ -53,9 +56,11 @@ type Event struct {
 	Message   *Message       `json:"message,omitempty"`
 	Chat      *Chat          `json:"chat,omitempty"`
 	ChatJID   string         `json:"chatJID,omitempty"`
-	MessageID string         `json:"messageID,omitempty"` // for EvtReaction
+	MessageID string         `json:"messageID,omitempty"` // for EvtReaction / EvtMediaReady
 	Reactions map[string]int `json:"reactions,omitempty"` // for EvtReaction
 	QRCode    string         `json:"qrCode,omitempty"`
+	Path      string         `json:"path,omitempty"`  // for EvtMediaReady: local file to open
+	Error     string         `json:"error,omitempty"` // for EvtMediaReady: download failure reason
 }
 
 const (
@@ -65,4 +70,5 @@ const (
 	EvtChatUpdated    = "chatUpdated"
 	EvtReaction       = "reaction"
 	EvtQRCode         = "qrCode"
+	EvtMediaReady     = "mediaReady"
 )

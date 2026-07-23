@@ -24,6 +24,21 @@ type Message struct {
 	QuotedContent string // text of the quoted message, if available
 	QuotedSender  string // display name of the quoted sender, if available
 	Reactions     map[string]int // emoji → count; populated only when loaded from DB
+	MediaType     string // "image"/"video" if the message has downloadable media, else ""
+	MediaProto    []byte // marshaled waE2E.Message, kept so the media can be downloaded on demand
+}
+
+// mediaKind reports the downloadable media type of a message ("image" or
+// "video"), or "" if it has none we support opening.
+func mediaKind(msg *waE2E.Message) string {
+	switch {
+	case msg.GetImageMessage() != nil:
+		return "image"
+	case msg.GetVideoMessage() != nil:
+		return "video"
+	default:
+		return ""
+	}
 }
 
 // Send sends a plain-text message and returns the saved Message with the real
@@ -148,6 +163,12 @@ func messageFromEvent(evt *events.Message) Message {
 		senderName = "You"
 	}
 
+	var mediaType string
+	var mediaProto []byte
+	if mediaType = mediaKind(evt.Message); mediaType != "" {
+		mediaProto, _ = proto.Marshal(evt.Message)
+	}
+
 	return Message{
 		ID:            evt.Info.ID,
 		ChatJID:       evt.Info.Chat.String(),
@@ -159,5 +180,7 @@ func messageFromEvent(evt *events.Message) Message {
 		QuotedID:      quotedID,
 		QuotedContent: quotedContent,
 		QuotedSender:  quotedSender,
+		MediaType:     mediaType,
+		MediaProto:    mediaProto,
 	}
 }

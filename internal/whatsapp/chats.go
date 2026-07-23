@@ -7,6 +7,7 @@ import (
 
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
 )
 
 // messagesFromHistorySync extracts text messages from a conversation's history payload.
@@ -49,6 +50,11 @@ func messagesFromHistorySync(chatJID, chatName string, nameLookup func(types.JID
 				senderName = sender
 			}
 		}
+		var mediaType string
+		var mediaProto []byte
+		if mediaType = mediaKind(webMsg.GetMessage()); mediaType != "" {
+			mediaProto, _ = proto.Marshal(webMsg.GetMessage())
+		}
 		quotedID, quotedContent, quotedSender := extractQuote(webMsg.GetMessage())
 		if quotedSender != "" && nameLookup != nil {
 			if jid, err := types.ParseJID(quotedSender); err == nil {
@@ -75,6 +81,8 @@ func messagesFromHistorySync(chatJID, chatName string, nameLookup func(types.JID
 			QuotedID:      quotedID,
 			QuotedContent: quotedContent,
 			QuotedSender:  quotedSender,
+			MediaType:     mediaType,
+			MediaProto:    mediaProto,
 		})
 	}
 	return msgs

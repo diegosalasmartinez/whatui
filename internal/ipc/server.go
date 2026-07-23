@@ -260,6 +260,22 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 			default:
 			}
 		}()
+
+	case CmdDownloadMedia:
+		go func() {
+			evt := Event{Type: EvtMediaReady, MessageID: cmd.MessageID}
+			path, err := s.wac.DownloadMediaToFile(ctx, cmd.ChatJID, cmd.MessageID)
+			if err != nil {
+				log.Printf("ipc: downloadMedia %s: %v", cmd.MessageID, err)
+				evt.Error = err.Error()
+			} else {
+				evt.Path = path
+			}
+			select {
+			case sc.sendCh <- evt:
+			default:
+			}
+		}()
 	}
 }
 
@@ -298,6 +314,7 @@ func convertMessage(m whatsapp.Message) Message {
 		QuotedContent: m.QuotedContent,
 		QuotedSender:  m.QuotedSender,
 		Reactions:     m.Reactions,
+		MediaType:     m.MediaType,
 	}
 }
 

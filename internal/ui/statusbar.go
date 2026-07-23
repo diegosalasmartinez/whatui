@@ -30,6 +30,7 @@ type statusBar struct {
 	mode      mode
 	connected bool
 	query     string // active search query, shown only in modeSearch
+	notice    string // transient message (e.g. media download status), shown outside search
 }
 
 func (s statusBar) view() string {
@@ -54,6 +55,8 @@ func (s statusBar) view() string {
 	var searchStr string
 	if s.mode == modeSearch {
 		searchStr = " / " + s.query + "▌"
+	} else if s.notice != "" {
+		searchStr = " " + s.notice
 	}
 	gap := s.width - lipgloss.Width(left) - lipgloss.Width(right) - lipgloss.Width(searchStr)
 	if gap < 0 {

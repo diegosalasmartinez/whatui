@@ -12,32 +12,48 @@ import (
 
 type messagePane struct {
 	messages []ipc.Message
-	offset   int // lines scrolled up from the bottom
+	selected int // index of the highlighted message; the view scrolls to keep it visible
 	focused  bool
 	height   int
 	width    int
 }
 
-func (mp *messagePane) scrollUp() {
-	mp.offset++ // view() clamps to valid range
-}
-
-func (mp *messagePane) scrollDown() {
-	if mp.offset > 0 {
-		mp.offset--
+func (mp *messagePane) selectUp() {
+	if mp.selected > 0 {
+		mp.selected--
 	}
 }
 
-func (mp *messagePane) top() { mp.offset = 1 << 30 } // large sentinel; view() clamps to actual max
-func (mp *messagePane) bottom() { mp.offset = 0 }
+func (mp *messagePane) selectDown() {
+	if mp.selected < len(mp.messages)-1 {
+		mp.selected++
+	}
+}
+
+func (mp *messagePane) selectTop() { mp.selected = 0 }
+func (mp *messagePane) selectBottom() {
+	mp.selected = len(mp.messages) - 1
+	if mp.selected < 0 {
+		mp.selected = 0
+	}
+}
+
+// selectedMessage returns the highlighted message, or false if there is none.
+func (mp *messagePane) selectedMessage() (ipc.Message, bool) {
+	if mp.selected < 0 || mp.selected >= len(mp.messages) {
+		return ipc.Message{}, false
+	}
+	return mp.messages[mp.selected], true
+}
 
 func (mp *messagePane) setMessages(msgs []ipc.Message) {
 	mp.messages = msgs
-	mp.offset = 0
+	mp.selectBottom()
 }
 
 func (mp *messagePane) appendMessage(msg ipc.Message) {
 	mp.messages = append(mp.messages, msg)
+	mp.selectBottom() // follow the newest message
 }
 
 func (mp messagePane) view() string {
@@ -47,14 +63,19 @@ func (mp messagePane) view() string {
 	innerHeight := mp.height - 2
 	innerWidth := mp.width - 4
 
-	// Render all messages into individual lines.
+	// Render all messages into individual lines, tracking where each begins so
+	// the view can scroll to keep the selected message on screen.
 	var rendered []string
-	for _, msg := range mp.messages {
+	msgStart := make([]int, len(mp.messages))
+	for mi, msg := range mp.messages {
+		msgStart[mi] = len(rendered)
+		selected := mi == mp.selected
+
 		ts := msg.Timestamp.Format("15:04")
 		// Strip ZWJ sequences and skin-tone modifiers, then truncate to fit.
 		// Long sender names with emoji ZWJ sequences overflow the panel header
 		// and corrupt the layout (same issue as chat list names).
-		sender := runewidth.Truncate(stripZWJ(msg.SenderName), innerWidth-9, "")
+		sender := runewidth.Truncate(stripZWJ(msg.SenderName), innerWidth-11, "")
 		if sender == "" {
 			if msg.IsFromMe {
 				sender = "You"
@@ -70,7 +91,11 @@ func (mp messagePane) view() string {
 		} else {
 			senderStyle = styleForSender(msg.Sender)
 		}
-		header := fmt.Sprintf("%s  %s", senderStyle.Render(sender), styleMuted.Render(ts))
+		gutter := "  "
+		if selected {
+			gutter = "▸ "
+		}
+		header := gutter + fmt.Sprintf("%s  %s", senderStyle.Render(sender), styleMuted.Render(ts))
 		rendered = append(rendered, header)
 
 		// Quote block: one line showing the replied-to sender and a text preview.
@@ -126,6 +151,10 @@ func (mp messagePane) view() string {
 				rendered = append(rendered, current)
 			}
 		}
+		// Affordance: on the selected media message, hint how to open it.
+		if selected && msg.MediaType != "" {
+			rendered = append(rendered, styleMuted.Render("  ↵ open "+msg.MediaType))
+		}
 		if len(msg.Reactions) > 0 {
 			// Merge counts under the stripped emoji key (skin variants → base form).
 			stripped := make(map[string]int, len(msg.Reactions))
@@ -148,26 +177,25 @@ func (mp messagePane) view() string {
 
 	total := len(rendered)
 
-	// Clamp offset so we can't scroll past the first line.
-	maxOffset := total - innerHeight
-	if maxOffset < 0 {
-		maxOffset = 0
+	// Scroll so the selected message sits roughly centered in the pane.
+	start := 0
+	if mp.selected >= 0 && mp.selected < len(msgStart) {
+		selStart := msgStart[mp.selected]
+		selEnd := total
+		if mp.selected+1 < len(msgStart) {
+			selEnd = msgStart[mp.selected+1]
+		}
+		start = (selStart+selEnd)/2 - innerHeight/2
 	}
-	offset := mp.offset
-	if offset > maxOffset {
-		offset = maxOffset
+	if maxStart := total - innerHeight; start > maxStart {
+		start = maxStart
 	}
-
-	end := total - offset
-	if end > total {
-		end = total
-	}
-	if end < 0 {
-		end = 0
-	}
-	start := end - innerHeight
 	if start < 0 {
 		start = 0
+	}
+	end := start + innerHeight
+	if end > total {
+		end = total
 	}
 	visible := rendered[start:end]
 
