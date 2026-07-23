@@ -350,6 +350,13 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return a, openExternal(url)
 			}
 		}
+	case "y":
+		if a.focus == panelMessages {
+			if m, ok := a.msgPane.selectedMessage(); ok && m.Content != "" {
+				a.statusBar.notice = "copied"
+				return a, copyToClipboard(m.Content)
+			}
+		}
 	case "g":
 		if a.focus == panelChats {
 			a.chatList.top()
@@ -410,6 +417,18 @@ func openExternal(target string) tea.Cmd {
 	return func() tea.Msg {
 		if err := exec.Command("open", target).Start(); err != nil {
 			log.Printf("ui: open %s: %v", target, err)
+		}
+		return nil
+	}
+}
+
+// copyToClipboard writes text to the macOS clipboard via pbcopy.
+func copyToClipboard(text string) tea.Cmd {
+	return func() tea.Msg {
+		cmd := exec.Command("pbcopy")
+		cmd.Stdin = strings.NewReader(text)
+		if err := cmd.Run(); err != nil {
+			log.Printf("ui: pbcopy: %v", err)
 		}
 		return nil
 	}
