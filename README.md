@@ -75,7 +75,8 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 | `g` / `G` | Top / bottom |
 | `y` | Copy selected message text (message pane) |
 | `r` | Reply to selected message, quoting it (message pane) |
-| `a` | AI: draft a reply from an instruction (requires API key) |
+| `a` | AI: draft a reply, or rewrite the current draft (requires API key) |
+| `s` | AI: summarize the open conversation (requires API key) |
 | `/` | Search chats |
 | `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
@@ -132,6 +133,10 @@ Press `a` in an open chat, describe the reply you want ("tell her Saturday works
 but friendly"), and the daemon sends the recent conversation to Claude and drops
 an editable draft into the input box. Nothing is sent until you edit it and press
 Enter — the model only proposes.
+
+With a draft already in the input, `a` **rewrites** it instead — "make it shorter",
+"translate to English", "more formal". Press `s` to get a short **summary** of the
+open conversation in an overlay (any key closes it).
 
 It's opt-in and off unless an Anthropic API key is present. The daemon (not the
 TUI) holds the key; because launchd doesn't inherit your shell environment, put

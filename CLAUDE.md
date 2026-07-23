@@ -47,11 +47,11 @@ internal/
 
 Socket: `/tmp/whatui-daemon.sock` — newline-delimited JSON
 
-**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction, requestID)
+**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID) — AI commands carry a requestID
 
-**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error)
+**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error)
 
-The `ui` package imports only `ipc`, never `whatsapp` or `ai`. AI drafting lives daemon-side: the `ui` sends `aiGenerateReply` and inserts the returned draft into the input box — nothing sends automatically.
+The `ui` package imports only `ipc`, never `whatsapp` or `ai`. AI lives daemon-side: the `ui` sends the AI commands and either inserts the returned draft into the input box (draft/rewrite) or shows the summary overlay — nothing sends automatically. The `ai.Provider` is a single `Complete` call; the `ai.Service` builds task-specific prompts (`GenerateReply`, `RewriteDraft`, `Summarize`) on top.
 
 ## Key Types
 
@@ -90,7 +90,8 @@ messages per chat on every insert — the DB is bounded, not an infinite log.
 | `g` / `G` | top / bottom |
 | `y` | copy selected message text to clipboard (message pane) |
 | `r` | reply to selected message, quoting it (message pane; `esc` cancels) |
-| `a` | AI: draft a reply from a natural-language instruction (needs API key; `esc` cancels) |
+| `a` | AI: draft a reply, or rewrite the current draft if the input has text (needs API key; `esc` cancels) |
+| `s` | AI: summarize the open conversation in an overlay (needs API key; any key closes) |
 | `/` | search chats |
 | `i` | enter insert mode (compose) |
 | `q` / `:q` | quit |
@@ -164,7 +165,7 @@ launchctl list | grep whatuid                                           # check
 
 ## Current State
 
-**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting (opt-in, `a`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
+**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting/rewrite/summary (opt-in, `a`/`s`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
 
 **Not yet implemented:**
 - Theme switching (config field exists, styles not wired)
