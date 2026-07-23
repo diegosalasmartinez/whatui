@@ -115,6 +115,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.width = msg.Width
 		a.height = msg.Height
 		a.layout()
+		a.msgPane.scrollToSelected()
 		return a, nil
 
 	case qrCodeReceived:

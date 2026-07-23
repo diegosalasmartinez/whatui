@@ -58,6 +58,13 @@ var (
 
 	styleMuted = lipgloss.NewStyle().Foreground(colorMuted)
 
+	// styleSelectedMsg highlights the header row of the selected message as a
+	// full-width bar, so selection is visible without shifting any text.
+	styleSelectedMsg = lipgloss.NewStyle().
+				Background(lipgloss.Color("238")).
+				Foreground(lipgloss.Color("255")).
+				Bold(true)
+
 	styleFromMe = lipgloss.NewStyle().Foreground(colorFromMe)
 
 	styleSender = lipgloss.NewStyle().Foreground(colorSender).Bold(true)
