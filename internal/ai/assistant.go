@@ -18,7 +18,7 @@ const (
 const assistantSystem = `You help the user send a WhatsApp message described in natural language.
 Use search_chats to find the recipient chat by name. Use get_recent_messages only if you need context to write the message.
 Once you know the recipient chat and the message text, call propose_message with that chat's jid and the message text.
-Write the message in the language the user used. Keep it natural and concise.
+` + styleGuidance + `
 You never send anything yourself — propose_message only proposes a message; the user reviews and sends it.
 If no chat matches, reply with a short plain-text explanation instead of calling propose_message.`
 
