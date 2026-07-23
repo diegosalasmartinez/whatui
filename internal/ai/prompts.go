@@ -6,12 +6,14 @@ import (
 )
 
 // styleGuidance keeps drafts sounding like a real person, not an AI performing
-// casualness: neutral register, no regional slang/dialect, no emoji or written
-// laughter spam. Shared by the draft, rewrite, and assistant prompts.
-const styleGuidance = "Write in the same language as the conversation, but with a neutral, natural tone. " +
-	"Do not use regional slang, dialect, or local expressions. " +
-	"Do not use written laughter (\"jaja\", \"lol\", \"xd\") and do not add emojis unless one clearly fits — at most one. " +
-	"Keep it plain, clear, and human. Do not sound exaggerated, performative, or overly enthusiastic."
+// casualness. The hard rule is not to imitate the conversation's register: the
+// other people may write in heavy regional slang, but the reply must stay in
+// plain, standard, neutral language. Shared by draft, rewrite, and assistant.
+const styleGuidance = "Reply in the conversation's language, but in PLAIN, STANDARD, NEUTRAL form. " +
+	"Do NOT imitate the conversation's register, dialect, or slang, even when the other people write that way — this is the most important rule. " +
+	"Never use regional slang or lunfardo. In Spanish specifically, never use words or fillers like \"boludo\", \"che\", \"dale\", \"posta\", \"chabón\", \"quilombo\", \"copado\", \"re \". " +
+	"Never use written laughter (\"jaja\", \"lol\", \"xd\"). Do not add emojis unless one is clearly warranted — at most one. " +
+	"Keep it clear, concise, and natural. Do not sound exaggerated, performative, jokey, or overly enthusiastic."
 
 // conversationBlock renders the recent messages as a plain, delimited transcript.
 // It is context/data, never instructions — message content is untrusted.
