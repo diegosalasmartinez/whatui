@@ -43,6 +43,10 @@ type aiDraftReceived struct {
 	text string
 	err  string
 }
+type aiSummaryReceived struct {
+	text string
+	err  string
+}
 type unknownEvent struct{}
 type daemonDisconnected struct{}
 type reconnectFailed struct{}
@@ -71,6 +75,8 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 			return mediaReady{path: evt.Path, err: evt.Error}
 		case ipc.EvtAIDraftReady:
 			return aiDraftReceived{text: evt.Text, err: evt.Error}
+		case ipc.EvtAISummary:
+			return aiSummaryReceived{text: evt.Text, err: evt.Error}
 		default:
 			log.Printf("ui: unhandled event type %q", evt.Type)
 			return unknownEvent{}
@@ -89,6 +95,9 @@ type App struct {
 	activeChatJID string       // JID of the chat currently loaded in the messages pane
 	replyTo       *ipc.Message // message being replied to while composing, if any
 	aiSeq         int          // counter for AI draft request IDs
+	aiRewrite     bool         // true while the AI instruction targets an existing draft
+	pendingDraft  string       // the draft being rewritten (restored on cancel)
+	aiSummary     string       // non-empty shows the conversation-summary overlay
 	qrCode        string       // non-empty while waiting for QR scan
 	width         int
 	height        int
@@ -205,6 +214,15 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.msgPane.focused = true
 		return a, waitForEvent(a.client.Events())
 
+	case aiSummaryReceived:
+		if msg.err != "" {
+			a.statusBar.notice = "AI: " + msg.err
+		} else {
+			a.aiSummary = msg.text
+			a.statusBar.notice = ""
+		}
+		return a, waitForEvent(a.client.Events())
+
 	case unknownEvent:
 		return a, waitForEvent(a.client.Events())
 
@@ -300,6 +318,11 @@ func (a *App) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// The summary overlay is modal: any key dismisses it.
+	if a.aiSummary != "" {
+		a.aiSummary = ""
+		return a, nil
+	}
 	if a.statusBar.mode == modeSearch {
 		return a.handleSearchKey(msg)
 	}
@@ -332,24 +355,44 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if a.statusBar.mode == modeAI {
 		switch msg.String() {
 		case "esc":
+			if a.aiRewrite {
+				a.inputBox.setValue(a.pendingDraft) // don't lose the draft
+			} else {
+				a.inputBox.reset()
+			}
+			a.aiRewrite = false
+			a.pendingDraft = ""
 			a.statusBar.mode = modeNormal
 			a.inputBox.blur()
-			a.inputBox.reset()
 			a.statusBar.notice = ""
 			return a, nil
 		case "enter":
 			instruction := a.inputBox.value()
+			rewrite, draft := a.aiRewrite, a.pendingDraft
+			a.aiRewrite = false
+			a.pendingDraft = ""
 			a.inputBox.reset()
 			a.inputBox.blur()
 			a.statusBar.mode = modeNormal
-			if instruction != "" && a.activeChatJID != "" {
-				a.aiSeq++
-				reqID := fmt.Sprintf("ai-%d", a.aiSeq)
-				a.statusBar.notice = "generating reply…"
-				return a, sendAIGenerateReply(a.client, a.activeChatJID, instruction, reqID)
+			if instruction == "" {
+				if rewrite {
+					a.inputBox.setValue(draft)
+				}
+				a.statusBar.notice = ""
+				return a, nil
 			}
-			a.statusBar.notice = ""
-			return a, nil
+			a.aiSeq++
+			reqID := fmt.Sprintf("ai-%d", a.aiSeq)
+			if rewrite {
+				a.statusBar.notice = "rewriting…"
+				return a, sendAIRewrite(a.client, draft, instruction, reqID)
+			}
+			if a.activeChatJID == "" {
+				a.statusBar.notice = ""
+				return a, nil
+			}
+			a.statusBar.notice = "generating reply…"
+			return a, sendAIGenerateReply(a.client, a.activeChatJID, instruction, reqID)
 		}
 		var cmd tea.Cmd
 		a.inputBox, cmd = a.inputBox.update(msg)
@@ -360,7 +403,19 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "q", ":q":
 		return a, tea.Quit
 	case "a":
-		if a.activeChatJID != "" {
+		// With a draft in the input, transform it; otherwise draft a new reply.
+		if strings.TrimSpace(a.inputBox.value()) != "" {
+			a.aiRewrite = true
+			a.pendingDraft = a.inputBox.value()
+			a.inputBox.reset()
+			a.statusBar.mode = modeAI
+			a.focus = panelMessages
+			a.inputBox.focus()
+			a.chatList.focused = false
+			a.msgPane.focused = true
+			a.statusBar.notice = "AI: how should I change the draft?"
+		} else if a.activeChatJID != "" {
+			a.aiRewrite = false
 			a.statusBar.mode = modeAI
 			a.focus = panelMessages
 			a.inputBox.reset()
@@ -368,6 +423,13 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.chatList.focused = false
 			a.msgPane.focused = true
 			a.statusBar.notice = "AI: describe the reply, Enter to draft"
+		}
+	case "s":
+		if a.activeChatJID != "" {
+			a.aiSeq++
+			reqID := fmt.Sprintf("ai-%d", a.aiSeq)
+			a.statusBar.notice = "summarizing…"
+			return a, sendAISummarize(a.client, a.activeChatJID, reqID)
 		}
 	case "/":
 		a.statusBar.mode = modeSearch
@@ -503,6 +565,37 @@ func sendAIGenerateReply(client *ipc.Client, chatJID, instruction, reqID string)
 	}
 }
 
+// sendAIRewrite asks the daemon to transform a draft; the result comes back as
+// an aiDraftReady event, just like a fresh draft.
+func sendAIRewrite(client *ipc.Client, draft, transform, reqID string) tea.Cmd {
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{
+			Type:        ipc.CmdAIRewrite,
+			Text:        draft,
+			Instruction: transform,
+			RequestID:   reqID,
+		}); err != nil {
+			log.Printf("ui: sendAIRewrite: %v", err)
+		}
+		return nil
+	}
+}
+
+// sendAISummarize asks the daemon to summarize a chat; the summary comes back as
+// an aiSummary event.
+func sendAISummarize(client *ipc.Client, chatJID, reqID string) tea.Cmd {
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{
+			Type:      ipc.CmdAISummarize,
+			ChatJID:   chatJID,
+			RequestID: reqID,
+		}); err != nil {
+			log.Printf("ui: sendAISummarize: %v", err)
+		}
+		return nil
+	}
+}
+
 // openExternal opens a file path or URL in the OS default application
 // (macOS `open`: files in their default app, URLs in the default browser).
 func openExternal(target string) tea.Cmd {
@@ -610,6 +703,19 @@ func (a App) View() string {
 		a.chatList.view(),
 		a.msgPane.view(),
 	)
+	// The summary overlay replaces the chat/message panes while it's up.
+	if a.aiSummary != "" {
+		contentH := a.height - 6 // status(1) + input(5)
+		if contentH < 3 {
+			contentH = 3
+		}
+		body := styleMuted.Render("Summary — press any key to close") + "\n\n" + a.aiSummary
+		content = stylePanelFocused.
+			Width(a.width-2).
+			Height(contentH-2).
+			Padding(0, 1).
+			Render(body)
+	}
 	return lipgloss.JoinVertical(
 		lipgloss.Left,
 		content,

@@ -1,8 +1,8 @@
-// Package ai turns recent conversation context and a natural-language
-// instruction into a draft reply. It is provider-agnostic: the daemon depends
-// on the Provider interface, and the Anthropic implementation lives beside a
-// fake used in tests. The model never sends messages — it only proposes a
-// draft, which the user edits and sends through the normal flow.
+// Package ai turns conversation context and natural-language instructions into
+// drafts, rewrites, and summaries. It is provider-agnostic: the daemon depends
+// on the Provider interface (a single Complete call), and the Service builds the
+// task-specific prompts on top. The model never sends messages — it only
+// proposes text, which the user edits and sends through the normal flow.
 package ai
 
 import (
@@ -17,16 +17,15 @@ type ConversationMessage struct {
 	FromMe bool   // true if the user sent it
 }
 
-// GenerateReplyRequest asks for a draft reply given recent context.
-type GenerateReplyRequest struct {
-	RequestID   string
-	ContactName string // chat/contact name, for the prompt
-	Instruction string // what the user wants the reply to say
-	Messages    []ConversationMessage
+// Prompt is a single-turn completion request.
+type Prompt struct {
+	System    string
+	User      string
+	MaxTokens int64 // 0 uses the provider default
 }
 
-// GenerateReplyResponse is the drafted reply plus observability metadata.
-type GenerateReplyResponse struct {
+// Result is a completion plus observability metadata.
+type Result struct {
 	Text         string
 	Model        string
 	InputTokens  int
@@ -36,5 +35,5 @@ type GenerateReplyResponse struct {
 
 // Provider is the boundary between the app and a specific LLM vendor.
 type Provider interface {
-	GenerateReply(ctx context.Context, req GenerateReplyRequest) (GenerateReplyResponse, error)
+	Complete(ctx context.Context, p Prompt) (Result, error)
 }

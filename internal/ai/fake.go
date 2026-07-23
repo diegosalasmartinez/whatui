@@ -2,18 +2,18 @@ package ai
 
 import "context"
 
-// FakeProvider is a Provider for tests: it records the requests it receives and
-// returns a preset response or error.
+// FakeProvider is a Provider for tests: it records the prompts it receives and
+// returns a preset result or error.
 type FakeProvider struct {
-	Response GenerateReplyResponse
-	Err      error
-	Requests []GenerateReplyRequest
+	Result  Result
+	Err     error
+	Prompts []Prompt
 }
 
-func (f *FakeProvider) GenerateReply(_ context.Context, req GenerateReplyRequest) (GenerateReplyResponse, error) {
-	f.Requests = append(f.Requests, req)
+func (f *FakeProvider) Complete(_ context.Context, p Prompt) (Result, error) {
+	f.Prompts = append(f.Prompts, p)
 	if f.Err != nil {
-		return GenerateReplyResponse{}, f.Err
+		return Result{}, f.Err
 	}
-	return f.Response, nil
+	return f.Result, nil
 }

@@ -15,9 +15,9 @@ const (
 )
 
 type anthropicProvider struct {
-	client    anthropic.Client
-	model     anthropic.Model
-	maxTokens int64
+	client     anthropic.Client
+	model      anthropic.Model
+	defaultMax int64
 }
 
 // NewAnthropicProvider builds a Provider backed by the Anthropic API. apiKey may
@@ -33,25 +33,28 @@ func NewAnthropicProvider(apiKey, model string) Provider {
 		m = anthropic.Model(model)
 	}
 	return &anthropicProvider{
-		client:    anthropic.NewClient(opts...),
-		model:     m,
-		maxTokens: defaultMaxTokens,
+		client:     anthropic.NewClient(opts...),
+		model:      m,
+		defaultMax: defaultMaxTokens,
 	}
 }
 
-func (p *anthropicProvider) GenerateReply(ctx context.Context, req GenerateReplyRequest) (GenerateReplyResponse, error) {
-	system, user := buildPrompt(req)
+func (p *anthropicProvider) Complete(ctx context.Context, prompt Prompt) (Result, error) {
+	maxTokens := prompt.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = p.defaultMax
+	}
 	start := time.Now()
 	msg, err := p.client.Messages.New(ctx, anthropic.MessageNewParams{
 		Model:     p.model,
-		MaxTokens: p.maxTokens,
-		System:    []anthropic.TextBlockParam{{Text: system}},
+		MaxTokens: maxTokens,
+		System:    []anthropic.TextBlockParam{{Text: prompt.System}},
 		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock(user)),
+			anthropic.NewUserMessage(anthropic.NewTextBlock(prompt.User)),
 		},
 	})
 	if err != nil {
-		return GenerateReplyResponse{}, fmt.Errorf("anthropic: %w", err)
+		return Result{}, fmt.Errorf("anthropic: %w", err)
 	}
 
 	var text string
@@ -60,7 +63,7 @@ func (p *anthropicProvider) GenerateReply(ctx context.Context, req GenerateReply
 			text += t.Text
 		}
 	}
-	return GenerateReplyResponse{
+	return Result{
 		Text:         text,
 		Model:        string(msg.Model),
 		InputTokens:  int(msg.Usage.InputTokens),

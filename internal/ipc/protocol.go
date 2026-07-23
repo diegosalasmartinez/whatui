@@ -48,7 +48,9 @@ const (
 	CmdLoadMessages    = "loadMessages"
 	CmdSend            = "send"
 	CmdDownloadMedia   = "downloadMedia"
-	CmdAIGenerateReply = "aiGenerateReply"
+	CmdAIGenerateReply = "aiGenerateReply" // + chatJID, instruction, requestID
+	CmdAIRewrite       = "aiRewrite"       // + text (draft), instruction (transform), requestID
+	CmdAISummarize     = "aiSummarize"     // + chatJID, requestID
 )
 
 // ---- Events: Daemon → TUI ----
@@ -77,5 +79,6 @@ const (
 	EvtReaction       = "reaction"
 	EvtQRCode         = "qrCode"
 	EvtMediaReady     = "mediaReady"
-	EvtAIDraftReady   = "aiDraftReady"
+	EvtAIDraftReady   = "aiDraftReady" // draft/rewrite result (text goes into the input)
+	EvtAISummary      = "aiSummary"    // conversation summary (text shown in an overlay)
 )

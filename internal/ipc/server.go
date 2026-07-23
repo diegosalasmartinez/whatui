@@ -289,7 +289,98 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 
 	case CmdAIGenerateReply:
 		go s.generateAIDraft(ctx, cmd, sc)
+
+	case CmdAIRewrite:
+		go s.rewriteAIDraft(ctx, cmd, sc)
+
+	case CmdAISummarize:
+		go s.summarizeAI(ctx, cmd, sc)
 	}
+}
+
+// rewriteAIDraft transforms the draft carried in cmd.Text (per cmd.Instruction)
+// and returns it as an aiDraftReady event — same path as a fresh draft.
+func (s *Server) rewriteAIDraft(ctx context.Context, cmd Command, sc *serverConn) {
+	evt := Event{Type: EvtAIDraftReady, RequestID: cmd.RequestID}
+	send := func() {
+		select {
+		case sc.sendCh <- evt:
+		default:
+		}
+	}
+	if s.ai == nil {
+		evt.Error = "AI is not configured — set ANTHROPIC_API_KEY"
+		send()
+		return
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+
+	resp, err := s.ai.RewriteDraft(reqCtx, ai.RewriteRequest{
+		RequestID: cmd.RequestID,
+		Draft:     cmd.Text,
+		Transform: cmd.Instruction,
+	})
+	if err != nil {
+		log.Printf("[ai] rewrite req=%s failed: %v", cmd.RequestID, err)
+		evt.Error = "AI request failed"
+		send()
+		return
+	}
+	log.Printf("[ai] rewrite req=%s model=%s in=%d out=%d latency=%s",
+		cmd.RequestID, resp.Model, resp.InputTokens, resp.OutputTokens, resp.Latency)
+	evt.Text = resp.Text
+	send()
+}
+
+// summarizeAI summarizes the chat's recent messages into an aiSummary event.
+func (s *Server) summarizeAI(ctx context.Context, cmd Command, sc *serverConn) {
+	evt := Event{Type: EvtAISummary, RequestID: cmd.RequestID}
+	send := func() {
+		select {
+		case sc.sendCh <- evt:
+		default:
+		}
+	}
+	if s.ai == nil {
+		evt.Error = "AI is not configured — set ANTHROPIC_API_KEY"
+		send()
+		return
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+
+	msgs, err := s.wac.LoadMessages(reqCtx, cmd.ChatJID)
+	if err != nil {
+		log.Printf("ipc: ai summarize loadMessages %s: %v", cmd.ChatJID, err)
+		evt.Error = "could not load the conversation"
+		send()
+		return
+	}
+	const summaryMessages = 50
+	if len(msgs) > summaryMessages {
+		msgs = msgs[len(msgs)-summaryMessages:]
+	}
+	conv := make([]ai.ConversationMessage, 0, len(msgs))
+	for _, m := range msgs {
+		conv = append(conv, ai.ConversationMessage{Sender: m.SenderName, Text: m.Content, FromMe: m.IsFromMe})
+	}
+
+	resp, err := s.ai.Summarize(reqCtx, ai.SummarizeRequest{
+		RequestID:   cmd.RequestID,
+		ContactName: s.chatName(reqCtx, cmd.ChatJID),
+		Messages:    conv,
+	})
+	if err != nil {
+		log.Printf("[ai] summarize req=%s failed: %v", cmd.RequestID, err)
+		evt.Error = "AI request failed"
+		send()
+		return
+	}
+	log.Printf("[ai] summarize req=%s model=%s in=%d out=%d latency=%s",
+		cmd.RequestID, resp.Model, resp.InputTokens, resp.OutputTokens, resp.Latency)
+	evt.Text = resp.Text
+	send()
 }
 
 // generateAIDraft builds recent-conversation context for the chat and asks the
