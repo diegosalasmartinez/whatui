@@ -9,7 +9,9 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/diegosalas/whatui/internal/ai"
 	"github.com/diegosalas/whatui/internal/config"
 	"github.com/diegosalas/whatui/internal/notify"
 	"github.com/diegosalas/whatui/internal/whatsapp"
@@ -20,6 +22,7 @@ type Server struct {
 	wac         *whatsapp.Client
 	notifier    *notify.Notifier
 	autoReplies []config.AutoReplyRule
+	ai          *ai.Service // nil when AI features are disabled (no API key)
 	mu          sync.Mutex
 	clients     map[*serverConn]struct{}
 	pendingQR   string // non-empty while waiting for the user to scan the QR code
@@ -30,11 +33,12 @@ type serverConn struct {
 	sendCh chan Event
 }
 
-func NewServer(wac *whatsapp.Client, notifier *notify.Notifier, autoReplies []config.AutoReplyRule) *Server {
+func NewServer(wac *whatsapp.Client, notifier *notify.Notifier, autoReplies []config.AutoReplyRule, aiService *ai.Service) *Server {
 	return &Server{
 		wac:         wac,
 		notifier:    notifier,
 		autoReplies: autoReplies,
+		ai:          aiService,
 		clients:     make(map[*serverConn]struct{}),
 	}
 }
@@ -282,7 +286,79 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 			default:
 			}
 		}()
+
+	case CmdAIGenerateReply:
+		go s.generateAIDraft(ctx, cmd, sc)
 	}
+}
+
+// generateAIDraft builds recent-conversation context for the chat and asks the
+// AI service for a draft reply, sending an aiDraftReady event back to the
+// requesting client. It never sends a message — the user does that after editing.
+func (s *Server) generateAIDraft(ctx context.Context, cmd Command, sc *serverConn) {
+	evt := Event{Type: EvtAIDraftReady, RequestID: cmd.RequestID}
+	send := func() {
+		select {
+		case sc.sendCh <- evt:
+		default:
+		}
+	}
+
+	if s.ai == nil {
+		evt.Error = "AI is not configured — set ANTHROPIC_API_KEY"
+		send()
+		return
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+
+	msgs, err := s.wac.LoadMessages(reqCtx, cmd.ChatJID)
+	if err != nil {
+		log.Printf("ipc: ai loadMessages %s: %v", cmd.ChatJID, err)
+		evt.Error = "could not load the conversation"
+		send()
+		return
+	}
+	const contextMessages = 12
+	if len(msgs) > contextMessages {
+		msgs = msgs[len(msgs)-contextMessages:]
+	}
+	conv := make([]ai.ConversationMessage, 0, len(msgs))
+	for _, m := range msgs {
+		conv = append(conv, ai.ConversationMessage{Sender: m.SenderName, Text: m.Content, FromMe: m.IsFromMe})
+	}
+
+	resp, err := s.ai.GenerateReply(reqCtx, ai.GenerateReplyRequest{
+		RequestID:   cmd.RequestID,
+		ContactName: s.chatName(reqCtx, cmd.ChatJID),
+		Instruction: cmd.Instruction,
+		Messages:    conv,
+	})
+	if err != nil {
+		log.Printf("[ai] draft req=%s failed: %v", cmd.RequestID, err)
+		evt.Error = "AI request failed"
+		send()
+		return
+	}
+	log.Printf("[ai] draft req=%s model=%s in=%d out=%d latency=%s",
+		cmd.RequestID, resp.Model, resp.InputTokens, resp.OutputTokens, resp.Latency)
+	evt.Text = resp.Text
+	send()
+}
+
+// chatName returns the display name for a chat JID, or "" if not found.
+func (s *Server) chatName(ctx context.Context, jid string) string {
+	chats, err := s.wac.LoadChatsSync(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, c := range chats {
+		if c.JID == jid {
+			return c.Name
+		}
+	}
+	return ""
 }
 
 func (s *Server) addClient(sc *serverConn) {

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"log"
 	"os/exec"
 	"regexp"
@@ -38,6 +39,10 @@ type mediaReady struct {
 	path string
 	err  string
 }
+type aiDraftReceived struct {
+	text string
+	err  string
+}
 type unknownEvent struct{}
 type daemonDisconnected struct{}
 type reconnectFailed struct{}
@@ -64,6 +69,8 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 			return reactionReceived{chatJID: evt.ChatJID, messageID: evt.MessageID, reactions: evt.Reactions}
 		case ipc.EvtMediaReady:
 			return mediaReady{path: evt.Path, err: evt.Error}
+		case ipc.EvtAIDraftReady:
+			return aiDraftReceived{text: evt.Text, err: evt.Error}
 		default:
 			log.Printf("ui: unhandled event type %q", evt.Type)
 			return unknownEvent{}
@@ -81,6 +88,7 @@ type App struct {
 	focus         panel
 	activeChatJID string       // JID of the chat currently loaded in the messages pane
 	replyTo       *ipc.Message // message being replied to while composing, if any
+	aiSeq         int          // counter for AI draft request IDs
 	qrCode        string       // non-empty while waiting for QR scan
 	width         int
 	height        int
@@ -180,6 +188,22 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		a.statusBar.notice = ""
 		return a, tea.Batch(waitForEvent(a.client.Events()), openExternal(msg.path))
+
+	case aiDraftReceived:
+		if msg.err != "" {
+			a.statusBar.notice = "AI: " + msg.err
+			return a, waitForEvent(a.client.Events())
+		}
+		// Drop the draft into the input box and switch to insert mode so the
+		// user edits and sends it through the normal flow — nothing auto-sends.
+		a.inputBox.setValue(msg.text)
+		a.statusBar.notice = "AI draft ready — edit and Enter to send"
+		a.statusBar.mode = modeInsert
+		a.focus = panelMessages
+		a.inputBox.focus()
+		a.chatList.focused = false
+		a.msgPane.focused = true
+		return a, waitForEvent(a.client.Events())
 
 	case unknownEvent:
 		return a, waitForEvent(a.client.Events())
@@ -305,10 +329,46 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.inputBox, cmd = a.inputBox.update(msg)
 		return a, cmd
 	}
+	if a.statusBar.mode == modeAI {
+		switch msg.String() {
+		case "esc":
+			a.statusBar.mode = modeNormal
+			a.inputBox.blur()
+			a.inputBox.reset()
+			a.statusBar.notice = ""
+			return a, nil
+		case "enter":
+			instruction := a.inputBox.value()
+			a.inputBox.reset()
+			a.inputBox.blur()
+			a.statusBar.mode = modeNormal
+			if instruction != "" && a.activeChatJID != "" {
+				a.aiSeq++
+				reqID := fmt.Sprintf("ai-%d", a.aiSeq)
+				a.statusBar.notice = "generating reply…"
+				return a, sendAIGenerateReply(a.client, a.activeChatJID, instruction, reqID)
+			}
+			a.statusBar.notice = ""
+			return a, nil
+		}
+		var cmd tea.Cmd
+		a.inputBox, cmd = a.inputBox.update(msg)
+		return a, cmd
+	}
 
 	switch msg.String() {
 	case "q", ":q":
 		return a, tea.Quit
+	case "a":
+		if a.activeChatJID != "" {
+			a.statusBar.mode = modeAI
+			a.focus = panelMessages
+			a.inputBox.reset()
+			a.inputBox.focus()
+			a.chatList.focused = false
+			a.msgPane.focused = true
+			a.statusBar.notice = "AI: describe the reply, Enter to draft"
+		}
 	case "/":
 		a.statusBar.mode = modeSearch
 		a.statusBar.query = ""
@@ -422,6 +482,22 @@ func sendDownloadMedia(client *ipc.Client, chatJID, msgID string) tea.Cmd {
 	return func() tea.Msg {
 		if err := client.SendCommand(ipc.Command{Type: ipc.CmdDownloadMedia, ChatJID: chatJID, MessageID: msgID}); err != nil {
 			log.Printf("ui: sendDownloadMedia %s: %v", msgID, err)
+		}
+		return nil
+	}
+}
+
+// sendAIGenerateReply asks the daemon to draft a reply for the chat. The draft
+// arrives asynchronously as an aiDraftReady event.
+func sendAIGenerateReply(client *ipc.Client, chatJID, instruction, reqID string) tea.Cmd {
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{
+			Type:        ipc.CmdAIGenerateReply,
+			ChatJID:     chatJID,
+			Instruction: instruction,
+			RequestID:   reqID,
+		}); err != nil {
+			log.Printf("ui: sendAIGenerateReply: %v", err)
 		}
 		return nil
 	}

@@ -33,19 +33,22 @@ type Message struct {
 // ---- Commands: TUI → Daemon ----
 
 type Command struct {
-	Type      string `json:"type"`
-	ChatJID   string `json:"chatJID,omitempty"`
-	JID       string `json:"jid,omitempty"`
-	Text      string `json:"text,omitempty"`
-	MessageID string `json:"messageID,omitempty"` // for downloadMedia
-	QuotedID  string `json:"quotedID,omitempty"`  // for send: reply quoting this message
+	Type        string `json:"type"`
+	ChatJID     string `json:"chatJID,omitempty"`
+	JID         string `json:"jid,omitempty"`
+	Text        string `json:"text,omitempty"`
+	MessageID   string `json:"messageID,omitempty"`   // for downloadMedia
+	QuotedID    string `json:"quotedID,omitempty"`    // for send: reply quoting this message
+	Instruction string `json:"instruction,omitempty"` // for aiGenerateReply
+	RequestID   string `json:"requestID,omitempty"`   // for aiGenerateReply: correlate the draft
 }
 
 const (
-	CmdLoadChats     = "loadChats"
-	CmdLoadMessages  = "loadMessages"
-	CmdSend          = "send"
-	CmdDownloadMedia = "downloadMedia"
+	CmdLoadChats       = "loadChats"
+	CmdLoadMessages    = "loadMessages"
+	CmdSend            = "send"
+	CmdDownloadMedia   = "downloadMedia"
+	CmdAIGenerateReply = "aiGenerateReply"
 )
 
 // ---- Events: Daemon → TUI ----
@@ -60,8 +63,10 @@ type Event struct {
 	MessageID string         `json:"messageID,omitempty"` // for EvtReaction / EvtMediaReady
 	Reactions map[string]int `json:"reactions,omitempty"` // for EvtReaction
 	QRCode    string         `json:"qrCode,omitempty"`
-	Path      string         `json:"path,omitempty"`  // for EvtMediaReady: local file to open
-	Error     string         `json:"error,omitempty"` // for EvtMediaReady: download failure reason
+	Path      string         `json:"path,omitempty"`      // for EvtMediaReady: local file to open
+	Error     string         `json:"error,omitempty"`     // for EvtMediaReady / EvtAIDraftReady: failure reason
+	RequestID string         `json:"requestID,omitempty"` // for EvtAIDraftReady: correlates with the command
+	Text      string         `json:"text,omitempty"`      // for EvtAIDraftReady: the drafted reply
 }
 
 const (
@@ -72,4 +77,5 @@ const (
 	EvtReaction       = "reaction"
 	EvtQRCode         = "qrCode"
 	EvtMediaReady     = "mediaReady"
+	EvtAIDraftReady   = "aiDraftReady"
 )

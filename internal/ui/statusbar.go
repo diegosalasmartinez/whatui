@@ -12,6 +12,7 @@ const (
 	modeNormal mode = iota
 	modeInsert
 	modeSearch
+	modeAI
 )
 
 func (m mode) String() string {
@@ -20,6 +21,8 @@ func (m mode) String() string {
 		return "INSERT"
 	case modeSearch:
 		return "SEARCH"
+	case modeAI:
+		return "AI"
 	default:
 		return "NORMAL"
 	}

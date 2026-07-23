@@ -6,16 +6,30 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"time"
 
+	"github.com/diegosalas/whatui/internal/ai"
 	"github.com/diegosalas/whatui/internal/config"
 	"github.com/diegosalas/whatui/internal/ipc"
 	"github.com/diegosalas/whatui/internal/notify"
 	"github.com/diegosalas/whatui/internal/paths"
 	"github.com/diegosalas/whatui/internal/whatsapp"
 )
+
+// loadAIKey returns the Anthropic API key from the environment, falling back to
+// ~/.whatui/.anthropic_key (launchd does not inherit the shell environment).
+func loadAIKey() string {
+	if k := os.Getenv("ANTHROPIC_API_KEY"); k != "" {
+		return k
+	}
+	if b, err := os.ReadFile(paths.Data(".anthropic_key")); err == nil {
+		return strings.TrimSpace(string(b))
+	}
+	return ""
+}
 
 func main() {
 	f, err := os.OpenFile(paths.Data("whatuid.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
@@ -47,7 +61,16 @@ func main() {
 	interval := time.Duration(cfg.Notifications.IntervalMinutes) * time.Minute
 	notifier := notify.New(cfg.Notifications.Contacts, interval, cfg.Notifications.ActiveFrom, cfg.Notifications.ActiveUntil)
 
-	srv := ipc.NewServer(client, notifier, cfg.AutoReplies)
+	// AI reply drafting is opt-in: enabled only when an API key is present.
+	var aiService *ai.Service
+	if key := loadAIKey(); key != "" {
+		aiService = ai.NewService(ai.NewAnthropicProvider(key, cfg.AI.Model))
+		log.Println("AI reply drafting enabled")
+	} else {
+		log.Println("AI reply drafting disabled (no ANTHROPIC_API_KEY)")
+	}
+
+	srv := ipc.NewServer(client, notifier, cfg.AutoReplies, aiService)
 
 	// Start the socket before Connect() so the TUI can connect and receive the
 	// QR code event while pairing is in progress.

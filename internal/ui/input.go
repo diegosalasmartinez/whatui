@@ -35,6 +35,10 @@ func (ib *inputBox) reset() {
 	ib.ta.Reset()
 }
 
+func (ib *inputBox) setValue(s string) {
+	ib.ta.SetValue(s)
+}
+
 func (ib *inputBox) resize(w int) {
 	ib.width = w
 	ib.ta.SetWidth(w - 4)

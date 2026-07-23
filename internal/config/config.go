@@ -11,6 +11,14 @@ type Config struct {
 	Keybinds      map[string]string   `toml:"keybinds"`
 	Notifications NotificationsConfig `toml:"notifications"`
 	AutoReplies   []AutoReplyRule     `toml:"auto_reply"`
+	AI            AIConfig            `toml:"ai"`
+}
+
+// AIConfig configures the optional AI reply-drafting feature. The API key is
+// never stored here — it comes from the ANTHROPIC_API_KEY env var or the
+// ~/.whatui/.anthropic_key file.
+type AIConfig struct {
+	Model string `toml:"model"` // optional; empty uses the default (claude-haiku-4-5)
 }
 
 // AutoReplyRule fires an automatic reply when a message from Contact contains
