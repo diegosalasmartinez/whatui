@@ -180,9 +180,14 @@ func (mp messagePane) renderLines() (lines []string, msgStart []int) {
 				lines = append(lines, current)
 			}
 		}
-		// Affordance: on the selected media message, hint how to open it.
-		if selected && msg.MediaType != "" {
-			lines = append(lines, styleMuted.Render("↵ open "+msg.MediaType))
+		// Affordance: on the selected message, hint what enter will open.
+		if selected {
+			switch {
+			case msg.MediaType != "":
+				lines = append(lines, styleMuted.Render("↵ open "+msg.MediaType))
+			case firstURL(msg.Content) != "":
+				lines = append(lines, styleMuted.Render("↵ open link"))
+			}
 		}
 		if len(msg.Reactions) > 0 {
 			// Merge counts under the stripped emoji key (skin variants → base form).

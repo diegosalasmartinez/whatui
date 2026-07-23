@@ -3,6 +3,7 @@ package ui
 import (
 	"log"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -177,7 +178,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, waitForEvent(a.client.Events())
 		}
 		a.statusBar.notice = ""
-		return a, tea.Batch(waitForEvent(a.client.Events()), openFile(msg.path))
+		return a, tea.Batch(waitForEvent(a.client.Events()), openExternal(msg.path))
 
 	case unknownEvent:
 		return a, waitForEvent(a.client.Events())
@@ -340,9 +341,14 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if a.focus == panelChats {
 			return a, sendLoadMessages(a.client, a.chatList.selectedJID())
 		}
-		if m, ok := a.msgPane.selectedMessage(); ok && m.MediaType != "" {
-			a.statusBar.notice = "opening " + m.MediaType + "…"
-			return a, sendDownloadMedia(a.client, m.ChatJID, m.ID)
+		if m, ok := a.msgPane.selectedMessage(); ok {
+			if m.MediaType != "" {
+				a.statusBar.notice = "opening " + m.MediaType + "…"
+				return a, sendDownloadMedia(a.client, m.ChatJID, m.ID)
+			}
+			if url := firstURL(m.Content); url != "" {
+				return a, openExternal(url)
+			}
 		}
 	case "g":
 		if a.focus == panelChats {
@@ -398,14 +404,24 @@ func sendDownloadMedia(client *ipc.Client, chatJID, msgID string) tea.Cmd {
 	}
 }
 
-// openFile opens a local file in the OS default application (macOS `open`).
-func openFile(path string) tea.Cmd {
+// openExternal opens a file path or URL in the OS default application
+// (macOS `open`: files in their default app, URLs in the default browser).
+func openExternal(target string) tea.Cmd {
 	return func() tea.Msg {
-		if err := exec.Command("open", path).Start(); err != nil {
-			log.Printf("ui: open %s: %v", path, err)
+		if err := exec.Command("open", target).Start(); err != nil {
+			log.Printf("ui: open %s: %v", target, err)
 		}
 		return nil
 	}
+}
+
+// urlRe matches the first http(s) URL in a message; trailing punctuation is
+// trimmed by firstURL so a link at the end of a sentence still opens cleanly.
+var urlRe = regexp.MustCompile(`https?://[^\s]+`)
+
+// firstURL returns the first link in s, or "" if there is none.
+func firstURL(s string) string {
+	return strings.TrimRight(urlRe.FindString(s), ".,;:!?)]}'\"")
 }
 
 func (a *App) upsertChat(chat ipc.Chat) {
