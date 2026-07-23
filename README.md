@@ -70,12 +70,16 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 |-----|--------|
 | `h` | Focus chat list |
 | `l` | Focus message pane |
-| `j` / `k` | Move down / up |
-| `enter` | Open selected chat |
+| `j` / `k` | Move down / up (chat list, or message selection) |
+| `enter` | Open selected chat, or open the selected image/video |
 | `g` / `G` | Top / bottom |
 | `/` | Search chats |
 | `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
+
+In the message pane (`l` to focus it), `j`/`k` move a selection cursor; press
+`enter` on an image or video to download the original and open it in your
+default app.
 
 ### Search mode
 
