@@ -20,12 +20,12 @@ type Message struct {
 	Content       string
 	Timestamp     time.Time
 	IsFromMe      bool
-	QuotedID      string // non-empty if this is a reply
-	QuotedContent string // text of the quoted message, if available
-	QuotedSender  string // display name of the quoted sender, if available
+	QuotedID      string         // non-empty if this is a reply
+	QuotedContent string         // text of the quoted message, if available
+	QuotedSender  string         // display name of the quoted sender, if available
 	Reactions     map[string]int // emoji → count; populated only when loaded from DB
-	MediaType     string // "image"/"video" if the message has downloadable media, else ""
-	MediaProto    []byte // marshaled waE2E.Message, kept so the media can be downloaded on demand
+	MediaType     string         // "image"/"video" if the message has downloadable media, else ""
+	MediaProto    []byte         // marshaled waE2E.Message, kept so the media can be downloaded on demand
 }
 
 // mediaKind reports the downloadable media type of a message ("image" or

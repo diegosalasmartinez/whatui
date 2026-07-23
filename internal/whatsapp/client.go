@@ -176,9 +176,11 @@ func (c *Client) BackfillGroupSenderNames(ctx context.Context) {
 }
 
 // DownloadMediaToFile downloads the original media for a stored message,
-// decrypts it, writes it into the data dir's media/ folder, and returns the
-// file path. The message's marshaled proto (kept at save time) carries the
-// media keys and location needed to fetch it from WhatsApp's servers.
+// decrypts it, writes it to a short-lived file, and returns the path. The file
+// is deleted a couple of minutes later — long enough for the viewer to load it,
+// but the media is never kept permanently (re-opening re-downloads). The
+// message's marshaled proto (kept at save time) carries the media keys and
+// location needed to fetch it from WhatsApp's servers.
 func (c *Client) DownloadMediaToFile(ctx context.Context, chatJID, msgID string) (string, error) {
 	mediaType, rawProto, err := c.store.MediaForMessage(ctx, chatJID, msgID)
 	if err != nil {
@@ -221,7 +223,15 @@ func (c *Client) DownloadMediaToFile(ctx context.Context, chatJID, msgID string)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", err
 	}
+	// The viewer loads the file into memory on open, so we don't keep it.
+	time.AfterFunc(2*time.Minute, func() { _ = os.Remove(path) })
 	return path, nil
+}
+
+// CleanupMedia removes any leftover downloaded media (e.g. from a previous run
+// that exited before its files were deleted). Called once at daemon startup.
+func (c *Client) CleanupMedia() {
+	_ = os.RemoveAll(paths.Data("media"))
 }
 
 // sanitizeFilename keeps only characters safe for a filename, replacing the rest.

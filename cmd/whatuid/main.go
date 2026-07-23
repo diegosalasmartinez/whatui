@@ -74,6 +74,8 @@ func main() {
 		return
 	}
 
+	// Remove any downloaded media left over from a previous run.
+	client.CleanupMedia()
 	// Merge any existing @lid chats into their phone-JID equivalents.
 	client.CleanupLIDChats(ctx)
 	// Backfill group sender names left as bare numbers by an earlier history sync.
