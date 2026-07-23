@@ -74,6 +74,7 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 | `enter` | Open selected chat, or open the selected image/video |
 | `g` / `G` | Top / bottom |
 | `y` | Copy selected message text (message pane) |
+| `r` | Reply to selected message, quoting it (message pane) |
 | `/` | Search chats |
 | `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
@@ -81,7 +82,7 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 In the message pane (`l` to focus it), `j`/`k` move a selection cursor. Press
 `enter` on the selected message to open it: an image or video downloads and
 opens in your default app; a message with a link opens it in the browser. Press
-`y` to copy the message text to the clipboard.
+`y` to copy the message text, or `r` to reply quoting it (`esc` cancels).
 
 ### Search mode
 

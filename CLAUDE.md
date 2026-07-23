@@ -82,6 +82,7 @@ messages per chat on every insert — the DB is bounded, not an infinite log.
 | `enter` | load messages for selected chat; in the message pane, open the selected image/video, or the message's link in the browser |
 | `g` / `G` | top / bottom |
 | `y` | copy selected message text to clipboard (message pane) |
+| `r` | reply to selected message, quoting it (message pane; `esc` cancels) |
 | `/` | search chats |
 | `i` | enter insert mode (compose) |
 | `q` / `:q` | quit |
@@ -154,7 +155,7 @@ launchctl list | grep whatuid                                           # check
 
 ## Current State
 
-**Working:** QR auth, real-time message receive, send plain text, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
+**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
 
 **Not yet implemented:**
 - Theme switching (config field exists, styles not wired)
