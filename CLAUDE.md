@@ -17,9 +17,10 @@ cmd/
 internal/
   config/config.go              # TOML config loader (theme, keybinds, ai)
   paths/paths.go                # data-dir resolution (~/.whatui, WHATUI_DATA_DIR)
-  ai/                           # AI reply drafting (daemon-side; imports only the Anthropic SDK)
-    provider.go                 # Provider interface + request/response types
-    anthropic.go                # Anthropic implementation (Go SDK)
+  ai/                           # AI features (daemon-side; imports only the Anthropic SDK)
+    provider.go                 # Provider interface (Complete + RunAssistant) + types
+    anthropic.go                # Anthropic Complete (drafts/rewrites/summaries)
+    assistant.go                # Anthropic tool-use loop (search_chats/get_recent_messages/propose_message)
     service.go                  # orchestration + output validation
     prompts.go                  # system/user prompt construction
     fake.go                     # fake Provider for tests
@@ -47,11 +48,11 @@ internal/
 
 Socket: `/tmp/whatui-daemon.sock` — newline-delimited JSON
 
-**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID) — AI commands carry a requestID
+**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID), `aiAssistant` (+ instruction) — AI commands carry a requestID
 
-**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error)
+**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error), `aiProposal` (+ chatJID, text, error)
 
-The `ui` package imports only `ipc`, never `whatsapp` or `ai`. AI lives daemon-side: the `ui` sends the AI commands and either inserts the returned draft into the input box (draft/rewrite) or shows the summary overlay — nothing sends automatically. The `ai.Provider` is a single `Complete` call; the `ai.Service` builds task-specific prompts (`GenerateReply`, `RewriteDraft`, `Summarize`) on top.
+The `ui` package imports only `ipc`, never `whatsapp` or `ai`. AI lives daemon-side and never sends: draft/rewrite land in the input, summaries and assistant proposals show overlays, and confirming a proposal (`y`) reuses the normal `send` command. `ai.Provider` = `Complete` (drafts/rewrites/summaries) + `RunAssistant` (tool loop). The tool loop's read-only tools (`search_chats`, `get_recent_messages`) and terminal `propose_message` are executed by an `ai.Tools` implementation the daemon supplies (backed by the store), so the `ai` package stays vendor-only.
 
 ## Key Types
 
@@ -92,6 +93,7 @@ messages per chat on every insert — the DB is bounded, not an infinite log.
 | `r` | reply to selected message, quoting it (message pane; `esc` cancels) |
 | `a` | AI: draft a reply, or rewrite the current draft if the input has text (needs API key; `esc` cancels) |
 | `s` | AI: summarize the open conversation in an overlay (needs API key; any key closes) |
+| `A` | AI assistant: describe a message to send; tool loop finds the chat, then a confirm overlay (`y`/`e`/`n`) |
 | `/` | search chats |
 | `i` | enter insert mode (compose) |
 | `q` / `:q` | quit |
@@ -165,7 +167,7 @@ launchctl list | grep whatuid                                           # check
 
 ## Current State
 
-**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting/rewrite/summary (opt-in, `a`/`s`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
+**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting/rewrite/summary + natural-language assistant with tool calling (opt-in, `a`/`s`/`A`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
 
 **Not yet implemented:**
 - Theme switching (config field exists, styles not wired)

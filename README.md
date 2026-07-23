@@ -77,6 +77,7 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 | `r` | Reply to selected message, quoting it (message pane) |
 | `a` | AI: draft a reply, or rewrite the current draft (requires API key) |
 | `s` | AI: summarize the open conversation (requires API key) |
+| `A` | AI assistant: send a message by describing it (requires API key) |
 | `/` | Search chats |
 | `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
@@ -137,6 +138,12 @@ Enter — the model only proposes.
 With a draft already in the input, `a` **rewrites** it instead — "make it shorter",
 "translate to English", "more formal". Press `s` to get a short **summary** of the
 open conversation in an overlay (any key closes it).
+
+Press `A` for the **assistant**: describe a message in plain language from
+anywhere ("tell mom I'll be home for dinner"). Claude uses read-only tools to
+find the chat and read context, then proposes a message — you see a `Send to X?`
+confirmation and choose `[y]` send, `[e]` edit it in the chat first, or `[n]`
+cancel. The model never sends; confirming does, through the normal send path.
 
 It's opt-in and off unless an Anthropic API key is present. The daemon (not the
 TUI) holds the key; because launchd doesn't inherit your shell environment, put
