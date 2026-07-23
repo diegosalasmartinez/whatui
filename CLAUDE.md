@@ -81,6 +81,7 @@ messages per chat on every insert — the DB is bounded, not an infinite log.
 | `j` / `k` | move down/up in focused panel (chat list, or message selection) |
 | `enter` | load messages for selected chat; in the message pane, open the selected image/video, or the message's link in the browser |
 | `g` / `G` | top / bottom |
+| `y` | copy selected message text to clipboard (message pane) |
 | `/` | search chats |
 | `i` | enter insert mode (compose) |
 | `q` / `:q` | quit |
