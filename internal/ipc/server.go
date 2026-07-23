@@ -235,7 +235,13 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 
 	case CmdSend:
 		go func() {
-			msg, err := s.wac.Send(ctx, cmd.JID, cmd.Text)
+			var msg whatsapp.Message
+			var err error
+			if cmd.QuotedID != "" {
+				msg, err = s.wac.SendReply(ctx, cmd.JID, cmd.Text, cmd.QuotedID)
+			} else {
+				msg, err = s.wac.Send(ctx, cmd.JID, cmd.Text)
+			}
 			if err != nil {
 				log.Printf("ipc: send to %s: %v", cmd.JID, err)
 				return

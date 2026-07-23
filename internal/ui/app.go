@@ -79,8 +79,9 @@ type App struct {
 	inputBox      inputBox
 	statusBar     statusBar
 	focus         panel
-	activeChatJID string // JID of the chat currently loaded in the messages pane
-	qrCode        string // non-empty while waiting for QR scan
+	activeChatJID string       // JID of the chat currently loaded in the messages pane
+	replyTo       *ipc.Message // message being replied to while composing, if any
+	qrCode        string       // non-empty while waiting for QR scan
 	width         int
 	height        int
 }
@@ -283,16 +284,21 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "esc":
 			a.statusBar.mode = modeNormal
 			a.inputBox.blur()
+			a.replyTo = nil
+			a.statusBar.notice = ""
 			return a, nil
 		case "enter":
 			text := a.inputBox.value()
 			if text != "" && a.activeChatJID != "" {
-				jid := a.activeChatJID
-				go func() {
-					_ = a.client.SendCommand(ipc.Command{Type: ipc.CmdSend, JID: jid, Text: text})
-				}()
+				cmd := ipc.Command{Type: ipc.CmdSend, JID: a.activeChatJID, Text: text}
+				if a.replyTo != nil {
+					cmd.QuotedID = a.replyTo.ID
+				}
+				go func() { _ = a.client.SendCommand(cmd) }()
 				a.inputBox.reset()
 			}
+			a.replyTo = nil
+			a.statusBar.notice = ""
 			return a, nil
 		}
 		var cmd tea.Cmd
@@ -317,6 +323,16 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.inputBox.focus()
 		a.chatList.focused = false
 		a.msgPane.focused = true
+	case "r":
+		if a.focus == panelMessages && a.activeChatJID != "" {
+			if m, ok := a.msgPane.selectedMessage(); ok {
+				rt := m
+				a.replyTo = &rt
+				a.statusBar.mode = modeInsert
+				a.inputBox.focus()
+				a.statusBar.notice = "↰ reply to " + replyLabel(m)
+			}
+		}
 	case "h":
 		a.focus = panelChats
 		a.chatList.focused = true
@@ -441,6 +457,22 @@ var urlRe = regexp.MustCompile(`https?://[^\s]+`)
 // firstURL returns the first link in s, or "" if there is none.
 func firstURL(s string) string {
 	return strings.TrimRight(urlRe.FindString(s), ".,;:!?)]}'\"")
+}
+
+// replyLabel builds a short "sender: preview" label for the reply indicator.
+func replyLabel(m ipc.Message) string {
+	who := stripZWJ(m.SenderName)
+	if who == "" {
+		who = "message"
+	}
+	preview := stripZWJ(strings.ReplaceAll(m.Content, "\n", " "))
+	if r := []rune(preview); len(r) > 30 {
+		preview = string(r[:30]) + "…"
+	}
+	if preview == "" {
+		return who
+	}
+	return who + ": " + preview
 }
 
 func (a *App) upsertChat(chat ipc.Chat) {

@@ -38,6 +38,7 @@ type Command struct {
 	JID       string `json:"jid,omitempty"`
 	Text      string `json:"text,omitempty"`
 	MessageID string `json:"messageID,omitempty"` // for downloadMedia
+	QuotedID  string `json:"quotedID,omitempty"`  // for send: reply quoting this message
 }
 
 const (

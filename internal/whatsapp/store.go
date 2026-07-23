@@ -316,6 +316,16 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 	return msgs, rows.Err()
 }
 
+// QuotedInfo returns the fields needed to quote a message in a reply: the
+// sender JID (for ContextInfo.Participant), its display name, text content, and
+// any stored media proto (used as the quoted message body when present).
+func (s *store) QuotedInfo(ctx context.Context, chatJID, id string) (senderJID, senderName, content string, mediaProto []byte, err error) {
+	err = s.db.QueryRowContext(ctx,
+		`SELECT sender, sender_name, content, media_proto FROM messages WHERE id = ? AND chat_jid = ?`,
+		id, chatJID).Scan(&senderJID, &senderName, &content, &mediaProto)
+	return
+}
+
 // MediaForMessage returns the stored media type and marshaled proto for a
 // message, used to download the original media on demand.
 func (s *store) MediaForMessage(ctx context.Context, chatJID, id string) (string, []byte, error) {

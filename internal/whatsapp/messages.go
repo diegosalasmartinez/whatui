@@ -65,6 +65,57 @@ func (c *Client) Send(ctx context.Context, jid, text string) (Message, error) {
 	}, nil
 }
 
+// SendReply sends text as a reply quoting an existing message and returns the
+// saved Message with the quote fields populated for display. WhatsApp shows the
+// quote from the ContextInfo: the quoted message's stanza ID, its sender
+// (Participant), and a copy of its body.
+func (c *Client) SendReply(ctx context.Context, chatJID, text, quotedID string) (Message, error) {
+	recipient, err := types.ParseJID(chatJID)
+	if err != nil {
+		return Message{}, fmt.Errorf("parse jid: %w", err)
+	}
+	senderJID, senderName, quotedContent, mediaProto, err := c.store.QuotedInfo(ctx, chatJID, quotedID)
+	if err != nil {
+		return Message{}, fmt.Errorf("load quoted message: %w", err)
+	}
+
+	// Prefer the original proto (media, formatting); fall back to the plain text.
+	quoted := &waE2E.Message{Conversation: proto.String(quotedContent)}
+	if len(mediaProto) > 0 {
+		var qm waE2E.Message
+		if proto.Unmarshal(mediaProto, &qm) == nil {
+			quoted = &qm
+		}
+	}
+
+	msg := &waE2E.Message{
+		ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+			Text: proto.String(text),
+			ContextInfo: &waE2E.ContextInfo{
+				StanzaID:      proto.String(quotedID),
+				Participant:   proto.String(senderJID),
+				QuotedMessage: quoted,
+			},
+		},
+	}
+	resp, err := c.wac.SendMessage(ctx, recipient, msg)
+	if err != nil {
+		return Message{}, err
+	}
+	return Message{
+		ID:            resp.ID,
+		ChatJID:       chatJID,
+		Sender:        c.wac.Store.ID.String(),
+		SenderName:    "You",
+		Content:       text,
+		Timestamp:     resp.Timestamp,
+		IsFromMe:      true,
+		QuotedID:      quotedID,
+		QuotedContent: quotedContent,
+		QuotedSender:  senderName,
+	}, nil
+}
+
 // extractText pulls plain text from a waE2E.Message, covering the common cases.
 // For media and non-text messages it returns a bracketed placeholder so the
 // message is visible in the pane rather than silently dropped.
