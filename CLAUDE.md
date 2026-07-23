@@ -15,7 +15,14 @@ cmd/
   whatuid/main.go               # daemon entry point
   whatui/main.go                # TUI entry point
 internal/
-  config/config.go              # TOML config loader (theme, keybinds)
+  config/config.go              # TOML config loader (theme, keybinds, ai)
+  paths/paths.go                # data-dir resolution (~/.whatui, WHATUI_DATA_DIR)
+  ai/                           # AI reply drafting (daemon-side; imports only the Anthropic SDK)
+    provider.go                 # Provider interface + request/response types
+    anthropic.go                # Anthropic implementation (Go SDK)
+    service.go                  # orchestration + output validation
+    prompts.go                  # system/user prompt construction
+    fake.go                     # fake Provider for tests
   ipc/
     protocol.go                 # shared types: Command, Event, Chat, Message + constants
     server.go                   # daemon side: listen on socket, fan-out events, dispatch commands
@@ -40,11 +47,11 @@ internal/
 
 Socket: `/tmp/whatui-daemon.sock` — newline-delimited JSON
 
-**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text)
+**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction, requestID)
 
-**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`
+**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error)
 
-The `ui` package imports only `ipc`, never `whatsapp`.
+The `ui` package imports only `ipc`, never `whatsapp` or `ai`. AI drafting lives daemon-side: the `ui` sends `aiGenerateReply` and inserts the returned draft into the input box — nothing sends automatically.
 
 ## Key Types
 
@@ -83,6 +90,7 @@ messages per chat on every insert — the DB is bounded, not an infinite log.
 | `g` / `G` | top / bottom |
 | `y` | copy selected message text to clipboard (message pane) |
 | `r` | reply to selected message, quoting it (message pane; `esc` cancels) |
+| `a` | AI: draft a reply from a natural-language instruction (needs API key; `esc` cancels) |
 | `/` | search chats |
 | `i` | enter insert mode (compose) |
 | `q` / `:q` | quit |
@@ -152,10 +160,11 @@ launchctl list | grep whatuid                                           # check
 - `mattn/go-sqlite3` — SQLite driver (requires CGO)
 - `mdp/qrterminal/v3` — QR code rendering
 - `BurntSushi/toml` — config parsing
+- `anthropics/anthropic-sdk-go` — Claude API (AI reply drafting)
 
 ## Current State
 
-**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
+**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting (opt-in, `a`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
 
 **Not yet implemented:**
 - Theme switching (config field exists, styles not wired)

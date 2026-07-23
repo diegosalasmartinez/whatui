@@ -75,6 +75,7 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 | `g` / `G` | Top / bottom |
 | `y` | Copy selected message text (message pane) |
 | `r` | Reply to selected message, quoting it (message pane) |
+| `a` | AI: draft a reply from an instruction (requires API key) |
 | `/` | Search chats |
 | `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
@@ -125,6 +126,34 @@ response = "on my way"
 
 After editing, restart the daemon: `make update`
 
+## AI reply drafting
+
+Press `a` in an open chat, describe the reply you want ("tell her Saturday works,
+but friendly"), and the daemon sends the recent conversation to Claude and drops
+an editable draft into the input box. Nothing is sent until you edit it and press
+Enter — the model only proposes.
+
+It's opt-in and off unless an Anthropic API key is present. The daemon (not the
+TUI) holds the key; because launchd doesn't inherit your shell environment, put
+it in a file:
+
+```bash
+printf '%s' "$ANTHROPIC_API_KEY" > ~/.whatui/.anthropic_key
+chmod 600 ~/.whatui/.anthropic_key
+make update   # restart the daemon so it picks up the key
+```
+
+The model defaults to `claude-haiku-4-5` (fast and cheap for short drafts).
+Override it in `~/.whatui/config.toml`:
+
+```toml
+[ai]
+model = "claude-sonnet-5"   # or claude-opus-4-8
+```
+
+Only the active chat's recent messages are sent, and message content is not
+written to the daemon log.
+
 ## Project layout
 
 ```
@@ -135,8 +164,10 @@ internal/
   ipc/              # Unix socket protocol (daemon <-> TUI)
   whatsapp/         # WhatsApp protocol, persistence, events
   ui/               # BubbleTea TUI panels
+  ai/               # Claude reply drafting (provider interface + Anthropic impl)
   config/           # TOML config loader
   notify/           # macOS notification + reply reminder
+  paths/            # data-directory resolution (~/.whatui)
 support/
   daemon.plist.tmpl # launchd plist template (Makefile fills in paths)
 ```
