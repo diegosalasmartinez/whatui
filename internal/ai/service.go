@@ -81,6 +81,21 @@ func (s *Service) Summarize(ctx context.Context, req SummarizeRequest) (Result, 
 	return r, nil
 }
 
+// RunAssistant runs the natural-language assistant and returns a message it
+// proposes to send. The caller shows it to the user for confirmation before
+// sending — this never sends anything.
+func (s *Service) RunAssistant(ctx context.Context, instruction string, tools Tools) (*ProposedMessage, error) {
+	prop, _, err := s.provider.RunAssistant(ctx, instruction, tools)
+	if err != nil {
+		return nil, err
+	}
+	if prop == nil || prop.ChatJID == "" || strings.TrimSpace(prop.Text) == "" {
+		return nil, errors.New("the assistant produced no usable proposal")
+	}
+	prop.Text = strings.TrimSpace(prop.Text)
+	return prop, nil
+}
+
 // validateDraft rejects clearly unusable output; the real control is the user
 // editing and sending, so this only guards against empty/garbage/oversized text.
 func validateDraft(r Result) (Result, error) {

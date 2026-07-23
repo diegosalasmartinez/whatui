@@ -13,6 +13,7 @@ const (
 	modeInsert
 	modeSearch
 	modeAI
+	modeAssistant
 )
 
 func (m mode) String() string {
@@ -23,6 +24,8 @@ func (m mode) String() string {
 		return "SEARCH"
 	case modeAI:
 		return "AI"
+	case modeAssistant:
+		return "ASSIST"
 	default:
 		return "NORMAL"
 	}

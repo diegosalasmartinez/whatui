@@ -31,6 +31,19 @@ func (cl *chatList) visibleChats() []ipc.Chat {
 	return result
 }
 
+// nameFor returns the display name for a chat JID, or the JID if not found.
+func (cl *chatList) nameFor(jid string) string {
+	for _, c := range cl.chats {
+		if c.JID == jid {
+			if c.Name != "" {
+				return c.Name
+			}
+			break
+		}
+	}
+	return jid
+}
+
 func (cl *chatList) selectedJID() string {
 	v := cl.visibleChats()
 	if len(v) == 0 || cl.cursor >= len(v) {

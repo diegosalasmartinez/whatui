@@ -51,6 +51,7 @@ const (
 	CmdAIGenerateReply = "aiGenerateReply" // + chatJID, instruction, requestID
 	CmdAIRewrite       = "aiRewrite"       // + text (draft), instruction (transform), requestID
 	CmdAISummarize     = "aiSummarize"     // + chatJID, requestID
+	CmdAIAssistant     = "aiAssistant"     // + instruction, requestID
 )
 
 // ---- Events: Daemon → TUI ----
@@ -81,4 +82,5 @@ const (
 	EvtMediaReady     = "mediaReady"
 	EvtAIDraftReady   = "aiDraftReady" // draft/rewrite result (text goes into the input)
 	EvtAISummary      = "aiSummary"    // conversation summary (text shown in an overlay)
+	EvtAIProposal     = "aiProposal"   // assistant proposal: chatJID + text, for confirmation
 )

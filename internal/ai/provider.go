@@ -33,7 +33,32 @@ type Result struct {
 	Latency      time.Duration
 }
 
+// ChatMatch is a chat found by the search_chats tool.
+type ChatMatch struct {
+	JID  string `json:"jid"`
+	Name string `json:"name"`
+	Kind string `json:"kind"` // "direct" or "group"
+}
+
+// Tools are the read-only capabilities the assistant may call. They are provided
+// by the daemon (backed by the local store); the ai package only defines the shape.
+type Tools interface {
+	SearchChats(ctx context.Context, query string) ([]ChatMatch, error)
+	RecentMessages(ctx context.Context, chatJID string, limit int) ([]ConversationMessage, error)
+}
+
+// ProposedMessage is the assistant's final output: a message it wants to send,
+// for the user to confirm. The assistant never sends — it only proposes.
+type ProposedMessage struct {
+	ChatJID string
+	Text    string
+}
+
 // Provider is the boundary between the app and a specific LLM vendor.
 type Provider interface {
+	// Complete runs a single-turn completion (drafts, rewrites, summaries).
 	Complete(ctx context.Context, p Prompt) (Result, error)
+	// RunAssistant runs a tool-use loop: the model may call the read-only tools
+	// to find a chat and read context, then proposes a message. It never sends.
+	RunAssistant(ctx context.Context, instruction string, tools Tools) (*ProposedMessage, Result, error)
 }

@@ -295,7 +295,83 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 
 	case CmdAISummarize:
 		go s.summarizeAI(ctx, cmd, sc)
+
+	case CmdAIAssistant:
+		go s.runAIAssistant(ctx, cmd, sc)
 	}
+}
+
+// wacTools implements ai.Tools with read-only access to the local store.
+type wacTools struct{ wac *whatsapp.Client }
+
+func (t wacTools) SearchChats(ctx context.Context, query string) ([]ai.ChatMatch, error) {
+	chats, err := t.wac.LoadChatsSync(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q := strings.ToLower(query)
+	var out []ai.ChatMatch
+	for _, c := range chats {
+		if !strings.Contains(strings.ToLower(c.Name), q) {
+			continue
+		}
+		kind := "direct"
+		if strings.HasSuffix(c.JID, "@g.us") {
+			kind = "group"
+		}
+		out = append(out, ai.ChatMatch{JID: c.JID, Name: c.Name, Kind: kind})
+		if len(out) >= 10 {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (t wacTools) RecentMessages(ctx context.Context, chatJID string, limit int) ([]ai.ConversationMessage, error) {
+	msgs, err := t.wac.LoadMessages(ctx, chatJID)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+	}
+	out := make([]ai.ConversationMessage, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, ai.ConversationMessage{Sender: m.SenderName, Text: m.Content, FromMe: m.IsFromMe})
+	}
+	return out, nil
+}
+
+// runAIAssistant runs the natural-language assistant (tool loop) and returns a
+// proposed message for the user to confirm. It does not send anything.
+func (s *Server) runAIAssistant(ctx context.Context, cmd Command, sc *serverConn) {
+	evt := Event{Type: EvtAIProposal, RequestID: cmd.RequestID}
+	send := func() {
+		select {
+		case sc.sendCh <- evt:
+		default:
+		}
+	}
+	if s.ai == nil {
+		evt.Error = "AI is not configured — set ANTHROPIC_API_KEY"
+		send()
+		return
+	}
+	// The tool loop makes several round-trips, so allow more time than a draft.
+	reqCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+
+	prop, err := s.ai.RunAssistant(reqCtx, cmd.Instruction, wacTools{wac: s.wac})
+	if err != nil {
+		log.Printf("[ai] assistant req=%s: %v", cmd.RequestID, err)
+		evt.Error = err.Error()
+		send()
+		return
+	}
+	log.Printf("[ai] assistant req=%s proposed to %s", cmd.RequestID, prop.ChatJID)
+	evt.ChatJID = prop.ChatJID
+	evt.Text = prop.Text
+	send()
 }
 
 // rewriteAIDraft transforms the draft carried in cmd.Text (per cmd.Instruction)

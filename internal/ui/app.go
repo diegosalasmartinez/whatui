@@ -47,6 +47,18 @@ type aiSummaryReceived struct {
 	text string
 	err  string
 }
+type aiProposalReceived struct {
+	chatJID string
+	text    string
+	err     string
+}
+
+// proposal is a message the assistant wants to send, awaiting confirmation.
+type proposal struct {
+	chatJID     string
+	contactName string
+	text        string
+}
 type unknownEvent struct{}
 type daemonDisconnected struct{}
 type reconnectFailed struct{}
@@ -77,6 +89,8 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 			return aiDraftReceived{text: evt.Text, err: evt.Error}
 		case ipc.EvtAISummary:
 			return aiSummaryReceived{text: evt.Text, err: evt.Error}
+		case ipc.EvtAIProposal:
+			return aiProposalReceived{chatJID: evt.ChatJID, text: evt.Text, err: evt.Error}
 		default:
 			log.Printf("ui: unhandled event type %q", evt.Type)
 			return unknownEvent{}
@@ -86,21 +100,22 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 
 // Root Bubble Tea model.
 type App struct {
-	client        *ipc.Client
-	chatList      chatList
-	msgPane       messagePane
-	inputBox      inputBox
-	statusBar     statusBar
-	focus         panel
-	activeChatJID string       // JID of the chat currently loaded in the messages pane
-	replyTo       *ipc.Message // message being replied to while composing, if any
-	aiSeq         int          // counter for AI draft request IDs
-	aiRewrite     bool         // true while the AI instruction targets an existing draft
-	pendingDraft  string       // the draft being rewritten (restored on cancel)
-	aiSummary     string       // non-empty shows the conversation-summary overlay
-	qrCode        string       // non-empty while waiting for QR scan
-	width         int
-	height        int
+	client         *ipc.Client
+	chatList       chatList
+	msgPane        messagePane
+	inputBox       inputBox
+	statusBar      statusBar
+	focus          panel
+	activeChatJID  string       // JID of the chat currently loaded in the messages pane
+	replyTo        *ipc.Message // message being replied to while composing, if any
+	aiSeq          int          // counter for AI draft request IDs
+	aiRewrite      bool         // true while the AI instruction targets an existing draft
+	pendingDraft   string       // the draft being rewritten (restored on cancel)
+	aiSummary      string       // non-empty shows the conversation-summary overlay
+	pendingPropose *proposal    // non-nil shows the assistant confirmation overlay
+	qrCode         string       // non-empty while waiting for QR scan
+	width          int
+	height         int
 }
 
 func NewApp(client *ipc.Client) App {
@@ -223,6 +238,19 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, waitForEvent(a.client.Events())
 
+	case aiProposalReceived:
+		if msg.err != "" {
+			a.statusBar.notice = "AI: " + msg.err
+		} else {
+			a.pendingPropose = &proposal{
+				chatJID:     msg.chatJID,
+				contactName: a.chatList.nameFor(msg.chatJID),
+				text:        msg.text,
+			}
+			a.statusBar.notice = ""
+		}
+		return a, waitForEvent(a.client.Events())
+
 	case unknownEvent:
 		return a, waitForEvent(a.client.Events())
 
@@ -323,6 +351,33 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.aiSummary = ""
 		return a, nil
 	}
+	// The assistant proposal is modal: y sends, e edits in context, n/esc cancels.
+	if a.pendingPropose != nil {
+		p := a.pendingPropose
+		switch msg.String() {
+		case "y":
+			jid, text, name := p.chatJID, p.text, p.contactName
+			a.pendingPropose = nil
+			go func() { _ = a.client.SendCommand(ipc.Command{Type: ipc.CmdSend, JID: jid, Text: text}) }()
+			a.statusBar.notice = "sent to " + name
+			return a, nil
+		case "e":
+			a.pendingPropose = nil
+			a.inputBox.setValue(p.text)
+			a.statusBar.mode = modeInsert
+			a.focus = panelMessages
+			a.inputBox.focus()
+			a.chatList.focused = false
+			a.msgPane.focused = true
+			a.statusBar.notice = "editing — Enter to send to " + p.contactName
+			return a, sendLoadMessages(a.client, p.chatJID)
+		case "n", "esc":
+			a.pendingPropose = nil
+			a.statusBar.notice = "cancelled"
+			return a, nil
+		}
+		return a, nil // ignore other keys while the proposal is up
+	}
 	if a.statusBar.mode == modeSearch {
 		return a.handleSearchKey(msg)
 	}
@@ -398,10 +453,44 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.inputBox, cmd = a.inputBox.update(msg)
 		return a, cmd
 	}
+	if a.statusBar.mode == modeAssistant {
+		switch msg.String() {
+		case "esc":
+			a.statusBar.mode = modeNormal
+			a.inputBox.blur()
+			a.inputBox.reset()
+			a.statusBar.notice = ""
+			return a, nil
+		case "enter":
+			instruction := a.inputBox.value()
+			a.inputBox.reset()
+			a.inputBox.blur()
+			a.statusBar.mode = modeNormal
+			if instruction != "" {
+				a.aiSeq++
+				reqID := fmt.Sprintf("ai-%d", a.aiSeq)
+				a.statusBar.notice = "thinking…"
+				return a, sendAIAssistant(a.client, instruction, reqID)
+			}
+			a.statusBar.notice = ""
+			return a, nil
+		}
+		var cmd tea.Cmd
+		a.inputBox, cmd = a.inputBox.update(msg)
+		return a, cmd
+	}
 
 	switch msg.String() {
 	case "q", ":q":
 		return a, tea.Quit
+	case "A":
+		a.statusBar.mode = modeAssistant
+		a.focus = panelMessages
+		a.inputBox.reset()
+		a.inputBox.focus()
+		a.chatList.focused = false
+		a.msgPane.focused = true
+		a.statusBar.notice = "Assistant: what should I do? (e.g. tell mom I'm on my way)"
 	case "a":
 		// With a draft in the input, transform it; otherwise draft a new reply.
 		if strings.TrimSpace(a.inputBox.value()) != "" {
@@ -565,6 +654,21 @@ func sendAIGenerateReply(client *ipc.Client, chatJID, instruction, reqID string)
 	}
 }
 
+// sendAIAssistant asks the daemon to run the natural-language assistant; the
+// proposal comes back as an aiProposal event for the user to confirm.
+func sendAIAssistant(client *ipc.Client, instruction, reqID string) tea.Cmd {
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{
+			Type:        ipc.CmdAIAssistant,
+			Instruction: instruction,
+			RequestID:   reqID,
+		}); err != nil {
+			log.Printf("ui: sendAIAssistant: %v", err)
+		}
+		return nil
+	}
+}
+
 // sendAIRewrite asks the daemon to transform a draft; the result comes back as
 // an aiDraftReady event, just like a fresh draft.
 func sendAIRewrite(client *ipc.Client, draft, transform, reqID string) tea.Cmd {
@@ -703,18 +807,21 @@ func (a App) View() string {
 		a.chatList.view(),
 		a.msgPane.view(),
 	)
-	// The summary overlay replaces the chat/message panes while it's up.
-	if a.aiSummary != "" {
-		contentH := a.height - 6 // status(1) + input(5)
-		if contentH < 3 {
-			contentH = 3
-		}
-		body := styleMuted.Render("Summary — press any key to close") + "\n\n" + a.aiSummary
-		content = stylePanelFocused.
-			Width(a.width-2).
-			Height(contentH-2).
-			Padding(0, 1).
-			Render(body)
+	// Overlays replace the chat/message panes while they're up.
+	contentH := a.height - 6 // status(1) + input(5)
+	if contentH < 3 {
+		contentH = 3
+	}
+	overlay := func(body string) string {
+		return stylePanelFocused.Width(a.width-2).Height(contentH-2).Padding(0, 1).Render(body)
+	}
+	switch {
+	case a.pendingPropose != nil:
+		p := a.pendingPropose
+		content = overlay("Send to " + p.contactName + "?\n\n" + p.text + "\n\n" +
+			styleMuted.Render("[y] send   [e] edit   [n] cancel"))
+	case a.aiSummary != "":
+		content = overlay(styleMuted.Render("Summary — press any key to close") + "\n\n" + a.aiSummary)
 	}
 	return lipgloss.JoinVertical(
 		lipgloss.Left,
