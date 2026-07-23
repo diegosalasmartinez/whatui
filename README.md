@@ -77,9 +77,9 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 | `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
 
-In the message pane (`l` to focus it), `j`/`k` move a selection cursor; press
-`enter` on an image or video to download the original and open it in your
-default app.
+In the message pane (`l` to focus it), `j`/`k` move a selection cursor. Press
+`enter` on the selected message to open it: an image or video downloads and
+opens in your default app; a message with a link opens it in the browser.
 
 ### Search mode
 
