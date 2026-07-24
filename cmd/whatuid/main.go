@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -35,14 +37,32 @@ func buildTranscriber(cfg config.VoiceConfig) gowhisper.Transcriber {
 		return nil
 	}
 	t := gowhisper.NewCLITranscriber(model)
+	// launchd gives the daemon a minimal PATH without Homebrew, so resolve the
+	// whisper-cli binary to an absolute path.
 	if cfg.Binary != "" {
 		t.Binary = cfg.Binary
+	} else {
+		t.Binary = resolveBinary("whisper-cli")
 	}
 	if cfg.Language != "" {
 		t.Language = cfg.Language
 	}
-	log.Printf("voice transcription enabled (model %s)", model)
+	log.Printf("voice transcription enabled (model %s, binary %s)", model, t.Binary)
 	return t
+}
+
+// resolveBinary finds an executable by name, falling back to the common Homebrew
+// locations that launchd's minimal PATH omits.
+func resolveBinary(name string) string {
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	for _, dir := range []string{"/opt/homebrew/bin", "/usr/local/bin"} {
+		if p := filepath.Join(dir, name); fileExists(p) {
+			return p
+		}
+	}
+	return name
 }
 
 func fileExists(path string) bool {
