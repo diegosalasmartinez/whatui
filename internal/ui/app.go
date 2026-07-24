@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -11,6 +13,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	gowhisper "github.com/diegosalasmartinez/go-whisper"
+
 	"github.com/diegosalas/whatui/internal/ipc"
 	"github.com/mdp/qrterminal/v3"
 )
@@ -53,6 +57,15 @@ type aiProposalReceived struct {
 	err     string
 }
 
+type recordingDone struct {
+	wav string
+	err string
+}
+type transcriptReceived struct {
+	text string
+	err  string
+}
+
 // proposal is a message the assistant wants to send, awaiting confirmation.
 type proposal struct {
 	chatJID     string
@@ -91,6 +104,8 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 			return aiSummaryReceived{text: evt.Text, err: evt.Error}
 		case ipc.EvtAIProposal:
 			return aiProposalReceived{chatJID: evt.ChatJID, text: evt.Text, err: evt.Error}
+		case ipc.EvtTranscript:
+			return transcriptReceived{text: evt.Text, err: evt.Error}
 		default:
 			log.Printf("ui: unhandled event type %q", evt.Type)
 			return unknownEvent{}
@@ -113,7 +128,11 @@ type App struct {
 	pendingDraft   string       // the draft being rewritten (restored on cancel)
 	aiSummary      string       // non-empty shows the conversation-summary overlay
 	pendingPropose *proposal    // non-nil shows the assistant confirmation overlay
-	qrCode         string       // non-empty while waiting for QR scan
+	recorder       gowhisper.Recorder
+	recording      bool
+	recordCancel   context.CancelFunc // cancels the in-progress recording
+	recordDiscard  bool               // set when the user cancels instead of stopping
+	qrCode         string             // non-empty while waiting for QR scan
 	width          int
 	height         int
 }
@@ -128,7 +147,8 @@ func NewApp(client *ipc.Client) App {
 			mode:      modeNormal,
 			connected: true,
 		},
-		focus: panelChats,
+		focus:    panelChats,
+		recorder: gowhisper.NewFFmpegRecorder(),
 	}
 }
 
@@ -251,6 +271,40 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, waitForEvent(a.client.Events())
 
+	case recordingDone:
+		// Local message from the recorder command — do NOT re-arm waitForEvent
+		// (the IPC listener chain is independent).
+		a.recording = false
+		a.recordCancel = nil
+		if a.recordDiscard {
+			a.recordDiscard = false
+			if msg.wav != "" {
+				os.Remove(msg.wav)
+			}
+			return a, nil
+		}
+		if msg.err != "" {
+			a.statusBar.notice = "voice: " + msg.err
+			return a, nil
+		}
+		a.statusBar.notice = "transcribing…"
+		return a, sendTranscribe(a.client, msg.wav)
+
+	case transcriptReceived:
+		if msg.err != "" {
+			a.statusBar.notice = "voice: " + msg.err
+			return a, waitForEvent(a.client.Events())
+		}
+		// Drop the transcript into the assistant input to review, then Enter runs it.
+		a.inputBox.setValue(msg.text)
+		a.statusBar.mode = modeAssistant
+		a.focus = panelMessages
+		a.inputBox.focus()
+		a.chatList.focused = false
+		a.msgPane.focused = true
+		a.statusBar.notice = "review and Enter to run the assistant"
+		return a, waitForEvent(a.client.Events())
+
 	case unknownEvent:
 		return a, waitForEvent(a.client.Events())
 
@@ -346,6 +400,23 @@ func (a *App) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// While recording: V/enter stop and transcribe, esc discards.
+	if a.recording {
+		switch msg.String() {
+		case "esc":
+			a.recordDiscard = true
+			if a.recordCancel != nil {
+				a.recordCancel()
+			}
+			a.statusBar.notice = "cancelled"
+		case "V", "enter":
+			if a.recordCancel != nil {
+				a.recordCancel()
+			}
+			a.statusBar.notice = "transcribing…"
+		}
+		return a, nil
+	}
 	// The summary overlay is modal: any key dismisses it.
 	if a.aiSummary != "" {
 		a.aiSummary = ""
@@ -491,6 +562,13 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.chatList.focused = false
 		a.msgPane.focused = true
 		a.statusBar.notice = "Assistant: what should I do? (e.g. tell mom I'm on my way)"
+	case "V":
+		ctx, cancel := context.WithCancel(context.Background())
+		a.recordCancel = cancel
+		a.recording = true
+		a.recordDiscard = false
+		a.statusBar.notice = "recording… V to stop, esc to cancel"
+		return a, recordVoice(a.recorder, ctx)
 	case "a":
 		// With a draft in the input, transform it; otherwise draft a new reply.
 		if strings.TrimSpace(a.inputBox.value()) != "" {
@@ -649,6 +727,29 @@ func sendAIGenerateReply(client *ipc.Client, chatJID, instruction, reqID string)
 			RequestID:   reqID,
 		}); err != nil {
 			log.Printf("ui: sendAIGenerateReply: %v", err)
+		}
+		return nil
+	}
+}
+
+// recordVoice records microphone audio until ctx is cancelled, then reports the
+// WAV path (or error) as a recordingDone message.
+func recordVoice(rec gowhisper.Recorder, ctx context.Context) tea.Cmd {
+	return func() tea.Msg {
+		wav, err := rec.Record(ctx)
+		if err != nil {
+			return recordingDone{err: err.Error()}
+		}
+		return recordingDone{wav: wav}
+	}
+}
+
+// sendTranscribe asks the daemon to transcribe a recorded WAV; the text comes
+// back as a transcript event.
+func sendTranscribe(client *ipc.Client, wavPath string) tea.Cmd {
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{Type: ipc.CmdTranscribe, Path: wavPath}); err != nil {
+			log.Printf("ui: sendTranscribe: %v", err)
 		}
 		return nil
 	}

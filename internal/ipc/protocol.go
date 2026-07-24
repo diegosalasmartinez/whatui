@@ -41,6 +41,7 @@ type Command struct {
 	QuotedID    string `json:"quotedID,omitempty"`    // for send: reply quoting this message
 	Instruction string `json:"instruction,omitempty"` // for aiGenerateReply
 	RequestID   string `json:"requestID,omitempty"`   // for aiGenerateReply: correlate the draft
+	Path        string `json:"path,omitempty"`        // for transcribe: recorded WAV file
 }
 
 const (
@@ -52,6 +53,7 @@ const (
 	CmdAIRewrite       = "aiRewrite"       // + text (draft), instruction (transform), requestID
 	CmdAISummarize     = "aiSummarize"     // + chatJID, requestID
 	CmdAIAssistant     = "aiAssistant"     // + instruction, requestID
+	CmdTranscribe      = "transcribe"      // + path (recorded WAV)
 )
 
 // ---- Events: Daemon → TUI ----
@@ -83,4 +85,5 @@ const (
 	EvtAIDraftReady   = "aiDraftReady" // draft/rewrite result (text goes into the input)
 	EvtAISummary      = "aiSummary"    // conversation summary (text shown in an overlay)
 	EvtAIProposal     = "aiProposal"   // assistant proposal: chatJID + text, for confirmation
+	EvtTranscript     = "transcript"   // voice transcription result (text/error)
 )

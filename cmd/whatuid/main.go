@@ -11,6 +11,8 @@ import (
 
 	"time"
 
+	gowhisper "github.com/diegosalasmartinez/go-whisper"
+
 	"github.com/diegosalas/whatui/internal/ai"
 	"github.com/diegosalas/whatui/internal/config"
 	"github.com/diegosalas/whatui/internal/ipc"
@@ -18,6 +20,35 @@ import (
 	"github.com/diegosalas/whatui/internal/paths"
 	"github.com/diegosalas/whatui/internal/whatsapp"
 )
+
+// buildTranscriber returns a whisper transcriber if a model is available, else
+// nil (voice disabled). The model comes from config or ~/.whatui/ggml-base.bin.
+func buildTranscriber(cfg config.VoiceConfig) gowhisper.Transcriber {
+	model := cfg.Model
+	if model == "" {
+		if def := paths.Data("ggml-base.bin"); fileExists(def) {
+			model = def
+		}
+	}
+	if model == "" || !fileExists(model) {
+		log.Println("voice transcription disabled (no whisper model found)")
+		return nil
+	}
+	t := gowhisper.NewCLITranscriber(model)
+	if cfg.Binary != "" {
+		t.Binary = cfg.Binary
+	}
+	if cfg.Language != "" {
+		t.Language = cfg.Language
+	}
+	log.Printf("voice transcription enabled (model %s)", model)
+	return t
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
 
 // loadAIKey returns the Anthropic API key from the environment, falling back to
 // ~/.whatui/.anthropic_key (launchd does not inherit the shell environment).
@@ -70,7 +101,10 @@ func main() {
 		log.Println("AI reply drafting disabled (no ANTHROPIC_API_KEY)")
 	}
 
-	srv := ipc.NewServer(client, notifier, cfg.AutoReplies, aiService)
+	// Voice input is opt-in: enabled when a whisper.cpp model is available.
+	transcriber := buildTranscriber(cfg.Voice)
+
+	srv := ipc.NewServer(client, notifier, cfg.AutoReplies, aiService, transcriber)
 
 	// Start the socket before Connect() so the TUI can connect and receive the
 	// QR code event while pairing is in progress.

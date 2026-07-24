@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	gowhisper "github.com/diegosalasmartinez/go-whisper"
+
 	"github.com/diegosalas/whatui/internal/ai"
 	"github.com/diegosalas/whatui/internal/config"
 	"github.com/diegosalas/whatui/internal/notify"
@@ -22,7 +24,8 @@ type Server struct {
 	wac         *whatsapp.Client
 	notifier    *notify.Notifier
 	autoReplies []config.AutoReplyRule
-	ai          *ai.Service // nil when AI features are disabled (no API key)
+	ai          *ai.Service           // nil when AI features are disabled (no API key)
+	transcriber gowhisper.Transcriber // nil when voice input is disabled (no model)
 	mu          sync.Mutex
 	clients     map[*serverConn]struct{}
 	pendingQR   string // non-empty while waiting for the user to scan the QR code
@@ -33,12 +36,13 @@ type serverConn struct {
 	sendCh chan Event
 }
 
-func NewServer(wac *whatsapp.Client, notifier *notify.Notifier, autoReplies []config.AutoReplyRule, aiService *ai.Service) *Server {
+func NewServer(wac *whatsapp.Client, notifier *notify.Notifier, autoReplies []config.AutoReplyRule, aiService *ai.Service, transcriber gowhisper.Transcriber) *Server {
 	return &Server{
 		wac:         wac,
 		notifier:    notifier,
 		autoReplies: autoReplies,
 		ai:          aiService,
+		transcriber: transcriber,
 		clients:     make(map[*serverConn]struct{}),
 	}
 }
@@ -298,7 +302,43 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 
 	case CmdAIAssistant:
 		go s.runAIAssistant(ctx, cmd, sc)
+
+	case CmdTranscribe:
+		go s.transcribe(ctx, cmd, sc)
 	}
+}
+
+// transcribe converts the recorded WAV (captured by the TUI) into text and
+// returns it as a transcript event. It removes the temp file when done.
+func (s *Server) transcribe(ctx context.Context, cmd Command, sc *serverConn) {
+	evt := Event{Type: EvtTranscript}
+	send := func() {
+		select {
+		case sc.sendCh <- evt:
+		default:
+		}
+	}
+	if cmd.Path != "" {
+		defer os.Remove(cmd.Path)
+	}
+	if s.transcriber == nil {
+		evt.Error = "voice is not configured — set [voice] model in config.toml"
+		send()
+		return
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+
+	text, err := s.transcriber.Transcribe(reqCtx, cmd.Path)
+	if err != nil {
+		log.Printf("[voice] transcribe: %v", err)
+		evt.Error = "transcription failed"
+		send()
+		return
+	}
+	log.Printf("[voice] transcribed %d chars", len(text))
+	evt.Text = text
+	send()
 }
 
 // wacTools implements ai.Tools with read-only access to the local store.

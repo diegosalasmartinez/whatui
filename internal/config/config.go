@@ -12,6 +12,16 @@ type Config struct {
 	Notifications NotificationsConfig `toml:"notifications"`
 	AutoReplies   []AutoReplyRule     `toml:"auto_reply"`
 	AI            AIConfig            `toml:"ai"`
+	Voice         VoiceConfig         `toml:"voice"`
+}
+
+// VoiceConfig configures voice input (whisper.cpp transcription). If Model is
+// empty the daemon falls back to ~/.whatui/ggml-base.bin; voice is disabled when
+// neither exists.
+type VoiceConfig struct {
+	Model    string `toml:"model"`    // path to a whisper.cpp ggml model
+	Binary   string `toml:"binary"`   // whisper-cli path; optional
+	Language string `toml:"language"` // language code or "auto"; optional
 }
 
 // AIConfig configures the optional AI reply-drafting feature. The API key is
