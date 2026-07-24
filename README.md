@@ -78,7 +78,7 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 | `a` | AI: draft a reply, or rewrite the current draft (requires API key) |
 | `s` | AI: summarize the open conversation (requires API key) |
 | `A` | AI assistant: send a message by describing it (requires API key) |
-| `V` | Voice: dictate the assistant instruction (requires a whisper model) |
+| `v` / `V` | Voice: dictate the assistant instruction (requires a whisper model) |
 | `/` | Search chats |
 | `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
@@ -148,8 +148,8 @@ cancel. The model never sends; confirming does, through the normal send path.
 
 ### Voice input
 
-Press `V` to dictate the assistant instruction instead of typing it. Recording
-starts immediately; press `V` again to stop (or `esc` to cancel). The audio is
+Press `v` to dictate the assistant instruction instead of typing it. Recording
+starts immediately; press `v` again to stop (or `esc` to cancel). The audio is
 transcribed on-device with [whisper.cpp](https://github.com/ggerganov/whisper.cpp)
 and the transcript lands in the assistant input to review before running.
 

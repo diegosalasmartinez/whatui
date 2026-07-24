@@ -409,7 +409,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				a.recordCancel()
 			}
 			a.statusBar.notice = "cancelled"
-		case "V", "enter":
+		case "v", "V", "enter":
 			if a.recordCancel != nil {
 				a.recordCancel()
 			}
@@ -562,12 +562,12 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.chatList.focused = false
 		a.msgPane.focused = true
 		a.statusBar.notice = "Assistant: what should I do? (e.g. tell mom I'm on my way)"
-	case "V":
+	case "v", "V":
 		ctx, cancel := context.WithCancel(context.Background())
 		a.recordCancel = cancel
 		a.recording = true
 		a.recordDiscard = false
-		a.statusBar.notice = "recording… V to stop, esc to cancel"
+		a.statusBar.notice = "recording… v to stop, esc to cancel"
 		return a, recordVoice(a.recorder, ctx)
 	case "a":
 		// With a draft in the input, transform it; otherwise draft a new reply.

@@ -96,7 +96,7 @@ messages per chat on every insert — the DB is bounded, not an infinite log.
 | `a` | AI: draft a reply, or rewrite the current draft if the input has text (needs API key; `esc` cancels) |
 | `s` | AI: summarize the open conversation in an overlay (needs API key; any key closes) |
 | `A` | AI assistant: describe a message to send; tool loop finds the chat, then a confirm overlay (`y`/`e`/`n`) |
-| `V` | voice: record an assistant instruction (`V` again stops, `esc` cancels); transcribed on-device, lands in the assistant input |
+| `v` / `V` | voice: record an assistant instruction (press again to stop, `esc` cancels); transcribed on-device, lands in the assistant input |
 | `/` | search chats |
 | `i` | enter insert mode (compose) |
 | `q` / `:q` | quit |
