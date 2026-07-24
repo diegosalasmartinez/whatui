@@ -78,6 +78,7 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 | `a` | AI: draft a reply, or rewrite the current draft (requires API key) |
 | `s` | AI: summarize the open conversation (requires API key) |
 | `A` | AI assistant: send a message by describing it (requires API key) |
+| `V` | Voice: dictate the assistant instruction (requires a whisper model) |
 | `/` | Search chats |
 | `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
@@ -144,6 +145,35 @@ anywhere ("tell mom I'll be home for dinner"). Claude uses read-only tools to
 find the chat and read context, then proposes a message — you see a `Send to X?`
 confirmation and choose `[y]` send, `[e]` edit it in the chat first, or `[n]`
 cancel. The model never sends; confirming does, through the normal send path.
+
+### Voice input
+
+Press `V` to dictate the assistant instruction instead of typing it. Recording
+starts immediately; press `V` again to stop (or `esc` to cancel). The audio is
+transcribed on-device with [whisper.cpp](https://github.com/ggerganov/whisper.cpp)
+and the transcript lands in the assistant input to review before running.
+
+Voice is off unless a whisper model is available. Install the tools and a model:
+
+```bash
+brew install whisper-cpp ffmpeg
+curl -L -o ~/.whatui/ggml-base.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
+make update
+```
+
+`~/.whatui/ggml-base.bin` is the default; override it in `~/.whatui/config.toml`:
+
+```toml
+[voice]
+model = "/path/to/ggml-small.bin"
+```
+
+Recording runs in the TUI (which holds the microphone permission) and
+transcription in the daemon. Audio is transcribed locally and the temporary
+recording is deleted afterward. See
+[go-whisper](https://github.com/diegosalasmartinez/go-whisper) — the recording
+and transcription library, developed as a separate module.
 
 It's opt-in and off unless an Anthropic API key is present. The daemon (not the
 TUI) holds the key; because launchd doesn't inherit your shell environment, put

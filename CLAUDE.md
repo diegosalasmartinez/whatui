@@ -48,11 +48,13 @@ internal/
 
 Socket: `/tmp/whatui-daemon.sock` — newline-delimited JSON
 
-**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID), `aiAssistant` (+ instruction) — AI commands carry a requestID
+**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID), `aiAssistant` (+ instruction), `transcribe` (+ path to a recorded WAV) — AI commands carry a requestID
 
-**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error), `aiProposal` (+ chatJID, text, error)
+**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error), `aiProposal` (+ chatJID, text, error), `transcript` (+ text/error)
 
 The `ui` package imports only `ipc`, never `whatsapp` or `ai`. AI lives daemon-side and never sends: draft/rewrite land in the input, summaries and assistant proposals show overlays, and confirming a proposal (`y`) reuses the normal `send` command. `ai.Provider` = `Complete` (drafts/rewrites/summaries) + `RunAssistant` (tool loop). The tool loop's read-only tools (`search_chats`, `get_recent_messages`) and terminal `propose_message` are executed by an `ai.Tools` implementation the daemon supplies (backed by the store), so the `ai` package stays vendor-only.
+
+**Voice input** (`V`): the TUI records (it holds the mic permission via the terminal; the launchd daemon would not) using `go-whisper`'s `Recorder`, sends the temp WAV path over `transcribe`, and the daemon transcribes it with `go-whisper`'s `Transcriber` (whisper.cpp). The transcript lands in the assistant input to review. The WAV is deleted after transcription; no audio is kept.
 
 ## Key Types
 
@@ -94,6 +96,7 @@ messages per chat on every insert — the DB is bounded, not an infinite log.
 | `a` | AI: draft a reply, or rewrite the current draft if the input has text (needs API key; `esc` cancels) |
 | `s` | AI: summarize the open conversation in an overlay (needs API key; any key closes) |
 | `A` | AI assistant: describe a message to send; tool loop finds the chat, then a confirm overlay (`y`/`e`/`n`) |
+| `V` | voice: record an assistant instruction (`V` again stops, `esc` cancels); transcribed on-device, lands in the assistant input |
 | `/` | search chats |
 | `i` | enter insert mode (compose) |
 | `q` / `:q` | quit |
@@ -164,10 +167,11 @@ launchctl list | grep whatuid                                           # check
 - `mdp/qrterminal/v3` — QR code rendering
 - `BurntSushi/toml` — config parsing
 - `anthropics/anthropic-sdk-go` — Claude API (AI reply drafting)
+- `diegosalasmartinez/go-whisper` — mic recording + whisper.cpp transcription (separate module; local `replace` until published)
 
 ## Current State
 
-**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting/rewrite/summary + natural-language assistant with tool calling (opt-in, `a`/`s`/`A`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
+**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting/rewrite/summary + natural-language assistant with tool calling + on-device voice input (opt-in, `a`/`s`/`A`/`V`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
 
 **Not yet implemented:**
 - Theme switching (config field exists, styles not wired)
