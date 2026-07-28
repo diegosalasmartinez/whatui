@@ -351,6 +351,41 @@ func (s *store) RecentSentTexts(ctx context.Context, limit int) ([]string, error
 	return texts, rows.Err()
 }
 
+// TopSentContacts returns the display names of the direct chats the user sends
+// to most, ranked by the count of their own outgoing messages. Used to
+// auto-watch reply reminders for the people the user actually talks to. Group
+// chats are excluded — a reminder is about a person waiting on a reply — as are
+// names carrying a long digit run (an unresolved phone number or LID), which are
+// noise, not real contact names.
+func (s *store) TopSentContacts(ctx context.Context, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT c.name, COUNT(*) AS sent
+		FROM messages m
+		JOIN chats c ON c.jid = m.chat_jid
+		WHERE m.is_from_me = 1
+		  AND c.name != ''
+		  AND m.chat_jid NOT LIKE '%@g.us'
+		  AND c.name NOT GLOB '*[0-9][0-9][0-9][0-9][0-9][0-9][0-9]*'
+		GROUP BY m.chat_jid
+		ORDER BY sent DESC
+		LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var names []string
+	for rows.Next() {
+		var name string
+		var sent int
+		if err := rows.Scan(&name, &sent); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
 // QuotedInfo returns the fields needed to quote a message in a reply: the
 // sender JID (for ContextInfo.Participant), its display name, text content, and
 // any stored media proto (used as the quoted message body when present).

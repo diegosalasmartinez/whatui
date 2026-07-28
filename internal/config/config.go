@@ -53,14 +53,16 @@ type AutoReplyRule struct {
 type NotificationsConfig struct {
 	Contacts        []string `toml:"contacts"`
 	IntervalMinutes int      `toml:"interval_minutes"`
-	ActiveFrom      string   `toml:"active_from"`  // "HH:MM", e.g. "11:00"
-	ActiveUntil     string   `toml:"active_until"` // "HH:MM", e.g. "00:00" = midnight
+	ActiveFrom      string   `toml:"active_from"`    // "HH:MM", e.g. "11:00"
+	ActiveUntil     string   `toml:"active_until"`   // "HH:MM", e.g. "00:00" = midnight
+	AutoWatchTop    int      `toml:"auto_watch_top"` // also watch the N most-messaged direct contacts; 0 disables
 }
 
 var defaults = Config{
-	Theme:    "dark",
-	Keybinds: map[string]string{},
-	Style:    StyleConfig{Enabled: true},
+	Theme:         "dark",
+	Keybinds:      map[string]string{},
+	Style:         StyleConfig{Enabled: true},
+	Notifications: NotificationsConfig{AutoWatchTop: 5},
 }
 
 func Load(path string) (Config, error) {

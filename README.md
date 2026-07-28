@@ -120,6 +120,7 @@ contacts = ["Mom"]
 interval_minutes = 5
 active_from  = "11:00"  # don't notify before this time
 active_until = "00:00"  # don't notify after this time (00:00 = midnight)
+auto_watch_top = 5      # also watch the 5 direct contacts you message most (0 disables)
 
 # Auto-reply when a message from a contact contains any trigger word.
 # Repeat [[auto_reply]] for more rules; the first match wins.
@@ -134,6 +135,26 @@ enabled = true
 ```
 
 After editing, restart the daemon: `make update`
+
+## Reply reminders
+
+The daemon nudges you to reply to people who are waiting. It watches the
+contacts you list under `[notifications]` plus — unless you set
+`auto_watch_top = 0` — the direct contacts you message most, so the people you
+actually talk to are covered without maintaining a list by hand. Watching counts
+only chats you send to, so it tracks real conversations, not broadcasters.
+
+While a watched contact is waiting and you haven't replied, within your active
+hours, you get nudged three ways:
+
+- a macOS notification with a sound (cuts through Focus/DND),
+- a `⏰ N waiting: …` indicator in the status bar and a clock beside the chat in
+  the list, and
+- a terminal notification via OSC 9, so Warp or iTerm surfaces it even when the
+  TUI isn't focused.
+
+Opening the chat clears its in-app reminder; the macOS nudges stop once you
+reply.
 
 ## Scheduled messages
 

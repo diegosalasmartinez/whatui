@@ -38,7 +38,7 @@ type serverConn struct {
 }
 
 func NewServer(wac *whatsapp.Client, notifier *notify.Notifier, autoReplies []config.AutoReplyRule, aiService *ai.Service, transcriber gowhisper.Transcriber) *Server {
-	return &Server{
+	s := &Server{
 		wac:         wac,
 		notifier:    notifier,
 		autoReplies: autoReplies,
@@ -46,6 +46,11 @@ func NewServer(wac *whatsapp.Client, notifier *notify.Notifier, autoReplies []co
 		transcriber: transcriber,
 		clients:     make(map[*serverConn]struct{}),
 	}
+	// Surface reply reminders to connected TUIs, on top of the macOS banner.
+	notifier.OnRemind = func(chatJID, name string) {
+		s.broadcast(Event{Type: EvtReminder, ChatJID: chatJID, Text: name})
+	}
+	return s
 }
 
 // Listen binds the Unix socket and blocks until ctx is cancelled.

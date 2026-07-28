@@ -13,6 +13,9 @@ contacts = ["Mom"]
 interval_minutes = 5
 active_from  = "11:00"  # don't notify before this time
 active_until = "00:00"  # don't notify after this time (00:00 = midnight)
+# Also auto-watch the N direct contacts you message most (0 disables), so the
+# people you talk to most never fall through the cracks.
+auto_watch_top = 5
 
 # Auto-reply rules — fired when a message from Contact contains any trigger word.
 # Multiple [[auto_reply]] blocks are supported. Only the first matching rule fires.

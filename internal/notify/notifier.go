@@ -15,10 +15,15 @@ import (
 type Notifier struct {
 	contacts    map[string]bool
 	interval    time.Duration
-	activeFrom  int // minutes since midnight
-	activeUntil int // minutes since midnight; 0 means end-of-day (1440)
+	activeFrom  int                           // minutes since midnight
+	activeUntil int                           // minutes since midnight; 0 means end-of-day (1440)
 	pending     map[string]context.CancelFunc // chatJID → cancel
 	mu          sync.Mutex
+
+	// OnRemind, if set, is called each time a reminder fires (within active
+	// hours) so the daemon can surface it beyond the macOS banner — e.g. push it
+	// to connected TUIs. It must not block.
+	OnRemind func(chatJID, name string)
 }
 
 func New(contacts []string, interval time.Duration, activeFrom, activeUntil string) *Notifier {
@@ -32,8 +37,8 @@ func New(contacts []string, interval time.Duration, activeFrom, activeUntil stri
 	return &Notifier{
 		contacts:    c,
 		interval:    interval,
-		activeFrom:  parseHHMM(activeFrom, 11*60),   // default 11:00
-		activeUntil: parseHHMM(activeUntil, 24*60),  // default midnight = end of day
+		activeFrom:  parseHHMM(activeFrom, 11*60),  // default 11:00
+		activeUntil: parseHHMM(activeUntil, 24*60), // default midnight = end of day
 		pending:     make(map[string]context.CancelFunc),
 	}
 }
@@ -61,19 +66,33 @@ func (n *Notifier) inActiveHours() bool {
 	return cur >= n.activeFrom && cur < n.activeUntil
 }
 
+// SetWatched replaces the set of watched contacts. Safe to call while the
+// notifier is running, so the daemon can refresh frequent contacts in place.
+func (n *Notifier) SetWatched(names []string) {
+	c := make(map[string]bool, len(names))
+	for _, name := range names {
+		if t := strings.ToLower(strings.TrimSpace(name)); t != "" {
+			c[t] = true
+		}
+	}
+	n.mu.Lock()
+	n.contacts = c
+	n.mu.Unlock()
+}
+
 // OnIncoming starts a reminder loop if senderName matches a watched contact and one isn't already running.
 func (n *Notifier) OnIncoming(chatJID, senderName string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	if !n.contacts[strings.ToLower(senderName)] {
 		return
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	if _, exists := n.pending[chatJID]; exists {
 		return // already reminding
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	n.pending[chatJID] = cancel
-	go n.remind(ctx, senderName)
+	go n.remind(ctx, chatJID, senderName)
 }
 
 // OnOutgoing stops any active reminder loop for the given chat.
@@ -89,13 +108,8 @@ func (n *Notifier) OnOutgoing(chatJID string) {
 	}
 }
 
-func (n *Notifier) remind(ctx context.Context, senderName string) {
-	// Fire immediately if within active hours.
-	if n.inActiveHours() {
-		if err := sendNotification(senderName); err != nil {
-			log.Printf("notify: %v", err)
-		}
-	}
+func (n *Notifier) remind(ctx context.Context, chatJID, senderName string) {
+	n.fire(chatJID, senderName)
 	ticker := time.NewTicker(n.interval)
 	defer ticker.Stop()
 	for {
@@ -103,12 +117,22 @@ func (n *Notifier) remind(ctx context.Context, senderName string) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if n.inActiveHours() {
-				if err := sendNotification(senderName); err != nil {
-					log.Printf("notify: %v", err)
-				}
-			}
+			n.fire(chatJID, senderName)
 		}
+	}
+}
+
+// fire emits one reminder for the contact, within active hours: the macOS
+// banner plus the OnRemind hook (for the TUI).
+func (n *Notifier) fire(chatJID, senderName string) {
+	if !n.inActiveHours() {
+		return
+	}
+	if err := sendNotification(senderName); err != nil {
+		log.Printf("notify: %v", err)
+	}
+	if n.OnRemind != nil {
+		n.OnRemind(chatJID, senderName)
 	}
 }
 

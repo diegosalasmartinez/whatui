@@ -89,6 +89,12 @@ func (c *Client) RecentSentTexts(ctx context.Context, limit int) ([]string, erro
 	return c.store.RecentSentTexts(ctx, limit)
 }
 
+// TopSentContacts returns the display names of the direct chats the user sends
+// to most, for auto-watching reply reminders.
+func (c *Client) TopSentContacts(ctx context.Context, limit int) ([]string, error) {
+	return c.store.TopSentContacts(ctx, limit)
+}
+
 func (c *Client) IsPaired() bool {
 	return c.wac.Store.ID != nil
 }

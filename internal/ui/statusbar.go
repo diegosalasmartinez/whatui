@@ -40,6 +40,7 @@ type statusBar struct {
 	connected bool
 	query     string // active search query, shown only in modeSearch
 	notice    string // transient message (e.g. media download status), shown outside search
+	reminder  string // persistent "N waiting: names" indicator, empty when none pending
 }
 
 func (s statusBar) view() string {
@@ -59,7 +60,11 @@ func (s statusBar) view() string {
 	}
 
 	left := modeStyle.Render(s.mode.String())
+
 	right := styleStatusBar.Render(connStr)
+	if s.reminder != "" {
+		right = styleStatusBar.Render(styleReminder.Render("⏰ "+s.reminder)+"  ") + right
+	}
 
 	var searchStr string
 	if s.mode == modeSearch {

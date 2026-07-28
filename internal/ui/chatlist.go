@@ -8,13 +8,14 @@ import (
 )
 
 type chatList struct {
-	chats   []ipc.Chat
-	cursor  int
-	query   string          // active filter; empty = show all
-	unread  map[string]bool // chat JID → has unread messages
-	focused bool
-	height  int
-	width   int
+	chats     []ipc.Chat
+	cursor    int
+	query     string          // active filter; empty = show all
+	unread    map[string]bool // chat JID → has unread messages
+	reminders map[string]bool // chat JID → a reply reminder is pending
+	focused   bool
+	height    int
+	width     int
 }
 
 func (cl *chatList) visibleChats() []ipc.Chat {
@@ -137,7 +138,10 @@ func (cl chatList) view() string {
 
 		badge := ""
 		badgeW := 0
-		if cl.unread[chat.JID] {
+		if cl.reminders[chat.JID] {
+			badge = styleReminder.Render(" ⏰")
+			badgeW = 3 // leading space + emoji (2 cols)
+		} else if cl.unread[chat.JID] {
 			badge = styleUnreadBadge.Render(" ●")
 			badgeW = 2 // leading space + dot glyph
 		}

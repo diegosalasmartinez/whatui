@@ -58,6 +58,10 @@ var (
 
 	styleMuted = lipgloss.NewStyle().Foreground(colorMuted)
 
+	// styleReminder marks contacts waiting on a reply, in the chat list and the
+	// status bar.
+	styleReminder = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
+
 	// styleSelectedMsg highlights the header row of the selected message as a
 	// full-width bar, so selection is visible without shifting any text.
 	styleSelectedMsg = lipgloss.NewStyle().

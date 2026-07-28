@@ -68,6 +68,10 @@ type transcriptReceived struct {
 	err  string
 }
 type scheduledLoaded struct{ list []ipc.ScheduledMessage }
+type reminderReceived struct {
+	chatJID string
+	name    string
+}
 
 // proposal is a message the assistant wants to send, awaiting confirmation.
 // A non-zero sendAt means the assistant scheduled it rather than sending now.
@@ -113,6 +117,8 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 			return transcriptReceived{text: evt.Text, err: evt.Error}
 		case ipc.EvtScheduledLoaded:
 			return scheduledLoaded{list: evt.Scheduled}
+		case ipc.EvtReminder:
+			return reminderReceived{chatJID: evt.ChatJID, name: evt.Text}
 		default:
 			log.Printf("ui: unhandled event type %q", evt.Type)
 			return unknownEvent{}
@@ -141,6 +147,7 @@ type App struct {
 	scheduleWhenSet   bool                   // in modeSchedule: true once the time is entered, awaiting text
 	scheduleAt        time.Time              // parsed send time captured in the first schedule step
 	pendingScheduleAt time.Time              // set while editing a scheduled proposal: Enter schedules for this time, not now
+	reminders         map[string]string      // chat JID → contact name, for contacts waiting on a reply
 	recorder          gowhisper.Recorder
 	recording         bool
 	recordCancel      context.CancelFunc // cancels the in-progress recording
@@ -153,15 +160,16 @@ type App struct {
 func NewApp(client *ipc.Client) App {
 	return App{
 		client:   client,
-		chatList: chatList{focused: true, unread: make(map[string]bool)},
+		chatList: chatList{focused: true, unread: make(map[string]bool), reminders: make(map[string]bool)},
 		msgPane:  messagePane{},
 		inputBox: newInputBox(),
 		statusBar: statusBar{
 			mode:      modeNormal,
 			connected: true,
 		},
-		focus:    panelChats,
-		recorder: gowhisper.NewFFmpegRecorder(),
+		focus:     panelChats,
+		recorder:  gowhisper.NewFFmpegRecorder(),
+		reminders: make(map[string]string),
 	}
 }
 
@@ -229,6 +237,11 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.msgPane.setMessages(msg.messages)
 		a.activeChatJID = msg.chatJID
 		a.chatList.unread[msg.chatJID] = false // opening a chat marks it read
+		if _, ok := a.reminders[msg.chatJID]; ok {
+			delete(a.reminders, msg.chatJID)
+			delete(a.chatList.reminders, msg.chatJID)
+			a.refreshReminderStatus()
+		}
 		return a, waitForEvent(a.client.Events())
 
 	case reactionReceived:
@@ -335,6 +348,22 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.scheduleCursor = 0
 		}
 		return a, waitForEvent(a.client.Events())
+
+	case reminderReceived:
+		if msg.chatJID == a.activeChatJID {
+			return a, waitForEvent(a.client.Events())
+		}
+		newReminder := a.reminders[msg.chatJID] == ""
+		a.reminders[msg.chatJID] = msg.name
+		a.chatList.reminders[msg.chatJID] = true
+		a.refreshReminderStatus()
+		cmds := []tea.Cmd{waitForEvent(a.client.Events())}
+		// Ping the terminal (Warp/iTerm) only on the first reminder for a chat,
+		// so the repeating daemon reminders don't spam desktop notifications.
+		if newReminder {
+			cmds = append(cmds, desktopNotify(msg.name+" is waiting for a reply"))
+		}
+		return a, tea.Batch(cmds...)
 
 	case unknownEvent:
 		return a, waitForEvent(a.client.Events())
@@ -968,6 +997,31 @@ func sendCancelScheduled(client *ipc.Client, id string) tea.Cmd {
 		if err := client.SendCommand(ipc.Command{Type: ipc.CmdCancelScheduled, ScheduledID: id}); err != nil {
 			log.Printf("ui: sendCancelScheduled: %v", err)
 		}
+		return nil
+	}
+}
+
+// refreshReminderStatus rebuilds the status-bar reminder indicator from the
+// pending reminders, e.g. "2 waiting: Novia, Jeferson".
+func (a *App) refreshReminderStatus() {
+	if len(a.reminders) == 0 {
+		a.statusBar.reminder = ""
+		return
+	}
+	names := make([]string, 0, len(a.reminders))
+	for _, n := range a.reminders {
+		names = append(names, stripZWJ(n))
+	}
+	sort.Strings(names)
+	a.statusBar.reminder = fmt.Sprintf("%d waiting: %s", len(names), strings.Join(names, ", "))
+}
+
+// desktopNotify asks the terminal to raise a native notification via the OSC 9
+// sequence (supported by iTerm2 and Warp). It is best-effort — terminals that
+// don't understand it simply ignore the sequence.
+func desktopNotify(text string) tea.Cmd {
+	return func() tea.Msg {
+		os.Stdout.WriteString("\x1b]9;" + text + "\x07")
 		return nil
 	}
 }

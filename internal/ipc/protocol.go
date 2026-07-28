@@ -103,4 +103,5 @@ const (
 	EvtAIProposal      = "aiProposal"      // assistant proposal: chatJID + text, for confirmation
 	EvtTranscript      = "transcript"      // voice transcription result (text/error)
 	EvtScheduledLoaded = "scheduledLoaded" // the current list of pending scheduled messages
+	EvtReminder        = "reminder"        // a watched contact is waiting on a reply (+ chatJID, text=name)
 )
