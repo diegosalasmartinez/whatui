@@ -79,6 +79,8 @@ Stops and removes the daemon service and both binaries. Your data directory (`~/
 | `s` | AI: summarize the open conversation (requires API key) |
 | `A` | AI assistant: send a message by describing it (requires API key) |
 | `v` / `V` | Voice: dictate the assistant instruction (requires a whisper model) |
+| `S` | Schedule a message to the open chat for a later time |
+| `T` | Show scheduled messages (cancel with `d`) |
 | `/` | Search chats |
 | `i` | Compose (insert mode) |
 | `q` / `:q` | Quit |
@@ -129,6 +131,21 @@ response = "on my way"
 
 After editing, restart the daemon: `make update`
 
+## Scheduled messages
+
+Open a chat and press `S` to queue a message for later. First enter when to send
+it, then the text:
+
+- a duration — `30m`, `2h`, `1h30m`, or in words: `in 5 minutes`, `1 hour 30 minutes`
+- a number of days — `2d`, `3 days`
+- a clock time — `18:00` (rolls to tomorrow if it has already passed today)
+- `tomorrow`, optionally with a time — `tomorrow 9am`
+
+The daemon owns the queue, so scheduled messages fire whether or not the TUI is
+open, and survive a restart — anything past due when the daemon starts is sent
+immediately. Press `T` to see what's pending and `d` to cancel the selected one.
+This is plain scheduling in the daemon; no AI is involved.
+
 ## AI reply drafting
 
 Press `a` in an open chat, describe the reply you want ("tell her Saturday works,
@@ -145,6 +162,11 @@ anywhere ("tell mom I'll be home for dinner"). Claude uses read-only tools to
 find the chat and read context, then proposes a message — you see a `Send to X?`
 confirmation and choose `[y]` send, `[e]` edit it in the chat first, or `[n]`
 cancel. The model never sends; confirming does, through the normal send path.
+
+Ask it to send later and it schedules instead: "in five minutes ask Jeeson if he
+wants to play Fortnite" proposes the message with a send time, and confirming
+queues it (see [Scheduled messages](#scheduled-messages)). The same works by
+voice with `v`.
 
 ### Voice input
 

@@ -15,6 +15,15 @@ type Chat struct {
 	UnreadCount   int       `json:"unreadCount"`
 }
 
+// ScheduledMessage mirrors whatsapp.ScheduledMessage for the wire.
+type ScheduledMessage struct {
+	ID       string    `json:"id"`
+	ChatJID  string    `json:"chatJID"`
+	ChatName string    `json:"chatName"`
+	Text     string    `json:"text"`
+	SendAt   time.Time `json:"sendAt"`
+}
+
 type Message struct {
 	ID            string         `json:"id"`
 	ChatJID       string         `json:"chatJID"`
@@ -42,6 +51,8 @@ type Command struct {
 	Instruction string `json:"instruction,omitempty"` // for aiGenerateReply
 	RequestID   string `json:"requestID,omitempty"`   // for aiGenerateReply: correlate the draft
 	Path        string `json:"path,omitempty"`        // for transcribe: recorded WAV file
+	SendAt      int64  `json:"sendAt,omitempty"`      // for scheduleMessage: unix send time
+	ScheduledID string `json:"scheduledID,omitempty"` // for cancelScheduled
 }
 
 const (
@@ -54,36 +65,42 @@ const (
 	CmdAISummarize     = "aiSummarize"     // + chatJID, requestID
 	CmdAIAssistant     = "aiAssistant"     // + instruction, requestID
 	CmdTranscribe      = "transcribe"      // + path (recorded WAV)
+	CmdScheduleMessage = "scheduleMessage" // + jid, text, sendAt
+	CmdLoadScheduled   = "loadScheduled"
+	CmdCancelScheduled = "cancelScheduled" // + scheduledID
 )
 
 // ---- Events: Daemon → TUI ----
 
 type Event struct {
-	Type      string         `json:"type"`
-	Chats     []Chat         `json:"chats,omitempty"`
-	Messages  []Message      `json:"messages,omitempty"`
-	Message   *Message       `json:"message,omitempty"`
-	Chat      *Chat          `json:"chat,omitempty"`
-	ChatJID   string         `json:"chatJID,omitempty"`
-	MessageID string         `json:"messageID,omitempty"` // for EvtReaction / EvtMediaReady
-	Reactions map[string]int `json:"reactions,omitempty"` // for EvtReaction
-	QRCode    string         `json:"qrCode,omitempty"`
-	Path      string         `json:"path,omitempty"`      // for EvtMediaReady: local file to open
-	Error     string         `json:"error,omitempty"`     // for EvtMediaReady / EvtAIDraftReady: failure reason
-	RequestID string         `json:"requestID,omitempty"` // for EvtAIDraftReady: correlates with the command
-	Text      string         `json:"text,omitempty"`      // for EvtAIDraftReady: the drafted reply
+	Type      string             `json:"type"`
+	Chats     []Chat             `json:"chats,omitempty"`
+	Messages  []Message          `json:"messages,omitempty"`
+	Message   *Message           `json:"message,omitempty"`
+	Chat      *Chat              `json:"chat,omitempty"`
+	ChatJID   string             `json:"chatJID,omitempty"`
+	MessageID string             `json:"messageID,omitempty"` // for EvtReaction / EvtMediaReady
+	Reactions map[string]int     `json:"reactions,omitempty"` // for EvtReaction
+	QRCode    string             `json:"qrCode,omitempty"`
+	Path      string             `json:"path,omitempty"`      // for EvtMediaReady: local file to open
+	Error     string             `json:"error,omitempty"`     // for EvtMediaReady / EvtAIDraftReady: failure reason
+	RequestID string             `json:"requestID,omitempty"` // for EvtAIDraftReady: correlates with the command
+	Text      string             `json:"text,omitempty"`      // for EvtAIDraftReady: the drafted reply
+	Scheduled []ScheduledMessage `json:"scheduled,omitempty"` // for EvtScheduledLoaded
+	SendAt    int64              `json:"sendAt,omitempty"`    // for EvtAIProposal: unix send time when the assistant scheduled it
 }
 
 const (
-	EvtChatsLoaded    = "chatsLoaded"
-	EvtMessagesLoaded = "messagesLoaded"
-	EvtMessage        = "message"
-	EvtChatUpdated    = "chatUpdated"
-	EvtReaction       = "reaction"
-	EvtQRCode         = "qrCode"
-	EvtMediaReady     = "mediaReady"
-	EvtAIDraftReady   = "aiDraftReady" // draft/rewrite result (text goes into the input)
-	EvtAISummary      = "aiSummary"    // conversation summary (text shown in an overlay)
-	EvtAIProposal     = "aiProposal"   // assistant proposal: chatJID + text, for confirmation
-	EvtTranscript     = "transcript"   // voice transcription result (text/error)
+	EvtChatsLoaded     = "chatsLoaded"
+	EvtMessagesLoaded  = "messagesLoaded"
+	EvtMessage         = "message"
+	EvtChatUpdated     = "chatUpdated"
+	EvtReaction        = "reaction"
+	EvtQRCode          = "qrCode"
+	EvtMediaReady      = "mediaReady"
+	EvtAIDraftReady    = "aiDraftReady"    // draft/rewrite result (text goes into the input)
+	EvtAISummary       = "aiSummary"       // conversation summary (text shown in an overlay)
+	EvtAIProposal      = "aiProposal"      // assistant proposal: chatJID + text, for confirmation
+	EvtTranscript      = "transcript"      // voice transcription result (text/error)
+	EvtScheduledLoaded = "scheduledLoaded" // the current list of pending scheduled messages
 )

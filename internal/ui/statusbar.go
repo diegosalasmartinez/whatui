@@ -14,6 +14,7 @@ const (
 	modeSearch
 	modeAI
 	modeAssistant
+	modeSchedule
 )
 
 func (m mode) String() string {
@@ -26,6 +27,8 @@ func (m mode) String() string {
 		return "AI"
 	case modeAssistant:
 		return "ASSIST"
+	case modeSchedule:
+		return "SCHEDULE"
 	default:
 		return "NORMAL"
 	}

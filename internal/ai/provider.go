@@ -52,6 +52,9 @@ type Tools interface {
 type ProposedMessage struct {
 	ChatJID string
 	Text    string
+	// DelayMinutes schedules the send that many minutes from now when the user
+	// asked to send later ("in 5 minutes", "tomorrow 9am"). 0 means send now.
+	DelayMinutes int
 }
 
 // Provider is the boundary between the app and a specific LLM vendor.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	gowhisper "github.com/diegosalasmartinez/go-whisper"
+	"github.com/google/uuid"
 
 	"github.com/diegosalas/whatui/internal/ai"
 	"github.com/diegosalas/whatui/internal/config"
@@ -58,6 +59,7 @@ func (s *Server) Listen(ctx context.Context) error {
 	defer os.Remove(SocketPath)
 
 	go s.pumpEvents(ctx)
+	go s.runScheduler(ctx)
 
 	go func() {
 		<-ctx.Done()
@@ -145,6 +147,93 @@ func (s *Server) checkAutoReply(msg *Message) {
 			}
 		}
 	}
+}
+
+// deliver sends a message (a reply when quotedID is set), records it, and stops
+// any reply reminder for the chat. It returns the events describing the send but
+// does not dispatch them — the caller decides whether to unicast or broadcast.
+func (s *Server) deliver(ctx context.Context, jid, text, quotedID string) (Message, Chat, error) {
+	var msg whatsapp.Message
+	var err error
+	if quotedID != "" {
+		msg, err = s.wac.SendReply(ctx, jid, text, quotedID)
+	} else {
+		msg, err = s.wac.Send(ctx, jid, text)
+	}
+	if err != nil {
+		return Message{}, Chat{}, err
+	}
+	s.wac.MarkSent(msg.ID)
+	s.notifier.OnOutgoing(msg.ChatJID)
+	if err := s.wac.SaveSentMessage(ctx, msg); err != nil {
+		log.Printf("ipc: save sent message: %v", err)
+	}
+	m := convertMessage(msg)
+	chat := Chat{JID: msg.ChatJID, LastMessage: msg.Content, LastMessageAt: msg.Timestamp}
+	return m, chat, nil
+}
+
+// maxScheduleAttempts caps retries for a scheduled message whose send keeps
+// failing (e.g. the account is offline), so a permanent failure can't loop.
+const maxScheduleAttempts = 5
+
+// runScheduler sends due messages on a fixed cadence. It catches up on anything
+// already past-due at startup, so a message queued while the daemon was down
+// goes out as soon as it comes back.
+func (s *Server) runScheduler(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	s.fireDue(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.fireDue(ctx)
+		}
+	}
+}
+
+func (s *Server) fireDue(ctx context.Context) {
+	due, err := s.wac.DueScheduled(ctx, time.Now())
+	if err != nil {
+		log.Printf("scheduler: list due: %v", err)
+		return
+	}
+	changed := false
+	for _, sm := range due {
+		m, chat, err := s.deliver(ctx, sm.ChatJID, sm.Text, "")
+		if err != nil {
+			if sm.Attempts+1 >= maxScheduleAttempts {
+				log.Printf("scheduler: dropping %s after %d failed attempts: %v", sm.ID, sm.Attempts+1, err)
+				_ = s.wac.DeleteScheduled(ctx, sm.ID)
+				changed = true
+			} else {
+				log.Printf("scheduler: send %s to %s failed (attempt %d): %v", sm.ID, sm.ChatJID, sm.Attempts+1, err)
+				_ = s.wac.IncrementScheduledAttempt(ctx, sm.ID)
+			}
+			continue
+		}
+		_ = s.wac.DeleteScheduled(ctx, sm.ID)
+		changed = true
+		log.Printf("scheduler: sent %s to %s", sm.ID, sm.ChatJID)
+		s.broadcast(Event{Type: EvtMessage, Message: &m})
+		s.broadcast(Event{Type: EvtChatUpdated, Chat: &chat})
+	}
+	if changed {
+		s.broadcastScheduled(ctx)
+	}
+}
+
+// broadcastScheduled pushes the current pending list to every connected client
+// so all TUIs stay in sync after a schedule, cancel, or send.
+func (s *Server) broadcastScheduled(ctx context.Context) {
+	list, err := s.wac.ListScheduled(ctx)
+	if err != nil {
+		log.Printf("scheduler: list scheduled: %v", err)
+		return
+	}
+	s.broadcast(Event{Type: EvtScheduledLoaded, Scheduled: convertScheduledList(list)})
 }
 
 func (s *Server) broadcast(evt Event) {
@@ -243,27 +332,10 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 
 	case CmdSend:
 		go func() {
-			var msg whatsapp.Message
-			var err error
-			if cmd.QuotedID != "" {
-				msg, err = s.wac.SendReply(ctx, cmd.JID, cmd.Text, cmd.QuotedID)
-			} else {
-				msg, err = s.wac.Send(ctx, cmd.JID, cmd.Text)
-			}
+			m, chat, err := s.deliver(ctx, cmd.JID, cmd.Text, cmd.QuotedID)
 			if err != nil {
 				log.Printf("ipc: send to %s: %v", cmd.JID, err)
 				return
-			}
-			s.wac.MarkSent(msg.ID)
-			s.notifier.OnOutgoing(msg.ChatJID)
-			if err := s.wac.SaveSentMessage(ctx, msg); err != nil {
-				log.Printf("ipc: save sent message: %v", err)
-			}
-			m := convertMessage(msg)
-			chat := Chat{
-				JID:           msg.ChatJID,
-				LastMessage:   msg.Content,
-				LastMessageAt: msg.Timestamp,
 			}
 			select {
 			case sc.sendCh <- Event{Type: EvtMessage, Message: &m}:
@@ -273,6 +345,44 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 			case sc.sendCh <- Event{Type: EvtChatUpdated, Chat: &chat}:
 			default:
 			}
+		}()
+
+	case CmdScheduleMessage:
+		go func() {
+			sm := whatsapp.ScheduledMessage{
+				ID:      uuid.NewString(),
+				ChatJID: cmd.JID,
+				Text:    cmd.Text,
+				SendAt:  time.Unix(cmd.SendAt, 0),
+			}
+			if err := s.wac.SaveScheduled(ctx, sm); err != nil {
+				log.Printf("ipc: schedule message to %s: %v", sm.ChatJID, err)
+				return
+			}
+			log.Printf("scheduled message %s to %s for %s", sm.ID, sm.ChatJID, sm.SendAt.Format(time.RFC3339))
+			s.broadcastScheduled(ctx)
+		}()
+
+	case CmdLoadScheduled:
+		go func() {
+			list, err := s.wac.ListScheduled(ctx)
+			if err != nil {
+				log.Printf("ipc: load scheduled: %v", err)
+				return
+			}
+			select {
+			case sc.sendCh <- Event{Type: EvtScheduledLoaded, Scheduled: convertScheduledList(list)}:
+			default:
+			}
+		}()
+
+	case CmdCancelScheduled:
+		go func() {
+			if err := s.wac.DeleteScheduled(ctx, cmd.ScheduledID); err != nil {
+				log.Printf("ipc: cancel scheduled %s: %v", cmd.ScheduledID, err)
+				return
+			}
+			s.broadcastScheduled(ctx)
 		}()
 
 	case CmdDownloadMedia:
@@ -408,9 +518,14 @@ func (s *Server) runAIAssistant(ctx context.Context, cmd Command, sc *serverConn
 		send()
 		return
 	}
-	log.Printf("[ai] assistant req=%s proposed to %s", cmd.RequestID, prop.ChatJID)
 	evt.ChatJID = prop.ChatJID
 	evt.Text = prop.Text
+	if prop.DelayMinutes > 0 {
+		evt.SendAt = time.Now().Add(time.Duration(prop.DelayMinutes) * time.Minute).Unix()
+		log.Printf("[ai] assistant req=%s proposed to %s (scheduled +%dm)", cmd.RequestID, prop.ChatJID, prop.DelayMinutes)
+	} else {
+		log.Printf("[ai] assistant req=%s proposed to %s", cmd.RequestID, prop.ChatJID)
+	}
 	send()
 }
 
@@ -605,6 +720,24 @@ func convertMessage(m whatsapp.Message) Message {
 		Reactions:     m.Reactions,
 		MediaType:     m.MediaType,
 	}
+}
+
+func convertScheduled(sm whatsapp.ScheduledMessage) ScheduledMessage {
+	return ScheduledMessage{
+		ID:       sm.ID,
+		ChatJID:  sm.ChatJID,
+		ChatName: sm.ChatName,
+		Text:     sm.Text,
+		SendAt:   sm.SendAt,
+	}
+}
+
+func convertScheduledList(in []whatsapp.ScheduledMessage) []ScheduledMessage {
+	out := make([]ScheduledMessage, len(in))
+	for i, sm := range in {
+		out[i] = convertScheduled(sm)
+	}
+	return out
 }
 
 // convertEvent maps whatsapp.Event to ipc.Event.

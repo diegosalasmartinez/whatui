@@ -65,6 +65,16 @@ func (s *store) migrate() error {
 			emoji      TEXT NOT NULL,
 			PRIMARY KEY (message_id, chat_jid, sender)
 		);
+
+		CREATE TABLE IF NOT EXISTS scheduled_messages (
+			id         TEXT PRIMARY KEY,
+			chat_jid   TEXT NOT NULL,
+			text       TEXT NOT NULL,
+			send_at    INTEGER NOT NULL,
+			created_at INTEGER NOT NULL,
+			attempts   INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE INDEX IF NOT EXISTS scheduled_send_at ON scheduled_messages(send_at);
 	`)
 	if err != nil {
 		return err

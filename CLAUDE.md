@@ -48,9 +48,13 @@ internal/
 
 Socket: `/tmp/whatui-daemon.sock` — newline-delimited JSON
 
-**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID), `aiAssistant` (+ instruction), `transcribe` (+ path to a recorded WAV) — AI commands carry a requestID
+**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID), `aiAssistant` (+ instruction), `transcribe` (+ path to a recorded WAV), `scheduleMessage` (+ jid, text, sendAt unix), `loadScheduled`, `cancelScheduled` (+ scheduledID) — AI commands carry a requestID
 
-**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error), `aiProposal` (+ chatJID, text, error), `transcript` (+ text/error)
+**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error), `aiProposal` (+ chatJID, text, error), `transcript` (+ text/error), `scheduledLoaded` (+ scheduled: the full pending list, broadcast on every add/cancel/send)
+
+**Scheduled messages** (`S`/`T`): a daemon-side scheduler (`server.go` `runScheduler`) ticks every 30s, sends anything past due through the same `deliver` path as a normal send, and self-heals on restart (past-due rows fire immediately). Persisted in the `scheduled_messages` table so the queue outlives the TUI and daemon. Failed sends retry up to 5 times, then drop.
+
+`S` parses the time locally (`parseScheduleTime` in `app.go`): durations (`30m`, `1 hour 30 minutes`, `in 5 min`), days (`2d`), clock (`18:00`), `tomorrow [time]`. The **assistant** (`A`/`V`) can also schedule: `propose_message` takes an optional `send_in_minutes`, so "in 5 min tell X…" yields a proposal with a send time; confirming (`y`) routes through `scheduleMessage` instead of `send`. The scheduler itself is rule-based — the model only picks the delay when the user explicitly invokes the assistant.
 
 The `ui` package imports only `ipc`, never `whatsapp` or `ai`. AI lives daemon-side and never sends: draft/rewrite land in the input, summaries and assistant proposals show overlays, and confirming a proposal (`y`) reuses the normal `send` command. `ai.Provider` = `Complete` (drafts/rewrites/summaries) + `RunAssistant` (tool loop). The tool loop's read-only tools (`search_chats`, `get_recent_messages`) and terminal `propose_message` are executed by an `ai.Tools` implementation the daemon supplies (backed by the store), so the `ai` package stays vendor-only.
 
@@ -82,6 +86,7 @@ messages per chat on every insert — the DB is bounded, not an infinite log.
 
 `messages` schema: `(id, chat_jid) PK, sender, sender_name, content, timestamp, is_from_me, quoted_id`
 `chats` schema: `jid PK, name, last_message, last_message_at, unread_count`
+`scheduled_messages` schema: `id PK, chat_jid, text, send_at, created_at, attempts` — pending future sends, drained by the daemon scheduler
 
 ## Keybindings (normal mode)
 
@@ -95,8 +100,10 @@ messages per chat on every insert — the DB is bounded, not an infinite log.
 | `r` | reply to selected message, quoting it (message pane; `esc` cancels) |
 | `a` | AI: draft a reply, or rewrite the current draft if the input has text (needs API key; `esc` cancels) |
 | `s` | AI: summarize the open conversation in an overlay (needs API key; any key closes) |
-| `A` | AI assistant: describe a message to send; tool loop finds the chat, then a confirm overlay (`y`/`e`/`n`) |
+| `A` | AI assistant: describe a message to send; tool loop finds the chat, then a confirm overlay (`y`/`e`/`n`). Ask to send later ("in 5 min tell X…") and it proposes a scheduled send instead |
 | `v` / `V` | voice: record an assistant instruction (press again to stop, `esc` cancels); transcribed on-device, lands in the assistant input |
+| `S` | schedule a message to the open chat: enter a time (`30m`, `2h`, `18:00`, `tomorrow 9am`), then the text; the daemon sends it later (`esc` cancels) |
+| `T` | show pending scheduled messages in an overlay (`j`/`k` move, `d` cancels the selected one, `esc` closes) |
 | `/` | search chats |
 | `i` | enter insert mode (compose) |
 | `q` / `:q` | quit |
@@ -171,7 +178,7 @@ launchctl list | grep whatuid                                           # check
 
 ## Current State
 
-**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting/rewrite/summary + natural-language assistant with tool calling + on-device voice input (opt-in, `a`/`s`/`A`/`V`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
+**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders, config-driven auto-replies, scheduled messages (`S`/`T`, daemon-side, survives restart), opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting/rewrite/summary + natural-language assistant with tool calling + on-device voice input (opt-in, `a`/`s`/`A`/`V`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
 
 **Not yet implemented:**
 - Theme switching (config field exists, styles not wired)

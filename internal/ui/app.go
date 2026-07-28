@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,6 +55,7 @@ type aiSummaryReceived struct {
 type aiProposalReceived struct {
 	chatJID string
 	text    string
+	sendAt  int64
 	err     string
 }
 
@@ -65,12 +67,15 @@ type transcriptReceived struct {
 	text string
 	err  string
 }
+type scheduledLoaded struct{ list []ipc.ScheduledMessage }
 
 // proposal is a message the assistant wants to send, awaiting confirmation.
+// A non-zero sendAt means the assistant scheduled it rather than sending now.
 type proposal struct {
 	chatJID     string
 	contactName string
 	text        string
+	sendAt      time.Time
 }
 type unknownEvent struct{}
 type daemonDisconnected struct{}
@@ -103,9 +108,11 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 		case ipc.EvtAISummary:
 			return aiSummaryReceived{text: evt.Text, err: evt.Error}
 		case ipc.EvtAIProposal:
-			return aiProposalReceived{chatJID: evt.ChatJID, text: evt.Text, err: evt.Error}
+			return aiProposalReceived{chatJID: evt.ChatJID, text: evt.Text, sendAt: evt.SendAt, err: evt.Error}
 		case ipc.EvtTranscript:
 			return transcriptReceived{text: evt.Text, err: evt.Error}
+		case ipc.EvtScheduledLoaded:
+			return scheduledLoaded{list: evt.Scheduled}
 		default:
 			log.Printf("ui: unhandled event type %q", evt.Type)
 			return unknownEvent{}
@@ -115,26 +122,32 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 
 // Root Bubble Tea model.
 type App struct {
-	client         *ipc.Client
-	chatList       chatList
-	msgPane        messagePane
-	inputBox       inputBox
-	statusBar      statusBar
-	focus          panel
-	activeChatJID  string       // JID of the chat currently loaded in the messages pane
-	replyTo        *ipc.Message // message being replied to while composing, if any
-	aiSeq          int          // counter for AI draft request IDs
-	aiRewrite      bool         // true while the AI instruction targets an existing draft
-	pendingDraft   string       // the draft being rewritten (restored on cancel)
-	aiSummary      string       // non-empty shows the conversation-summary overlay
-	pendingPropose *proposal    // non-nil shows the assistant confirmation overlay
-	recorder       gowhisper.Recorder
-	recording      bool
-	recordCancel   context.CancelFunc // cancels the in-progress recording
-	recordDiscard  bool               // set when the user cancels instead of stopping
-	qrCode         string             // non-empty while waiting for QR scan
-	width          int
-	height         int
+	client            *ipc.Client
+	chatList          chatList
+	msgPane           messagePane
+	inputBox          inputBox
+	statusBar         statusBar
+	focus             panel
+	activeChatJID     string                 // JID of the chat currently loaded in the messages pane
+	replyTo           *ipc.Message           // message being replied to while composing, if any
+	aiSeq             int                    // counter for AI draft request IDs
+	aiRewrite         bool                   // true while the AI instruction targets an existing draft
+	pendingDraft      string                 // the draft being rewritten (restored on cancel)
+	aiSummary         string                 // non-empty shows the conversation-summary overlay
+	pendingPropose    *proposal              // non-nil shows the assistant confirmation overlay
+	scheduled         []ipc.ScheduledMessage // pending scheduled messages, kept in sync with the daemon
+	showSchedule      bool                   // true shows the scheduled-messages overlay
+	scheduleCursor    int                    // selected row in the scheduled overlay
+	scheduleWhenSet   bool                   // in modeSchedule: true once the time is entered, awaiting text
+	scheduleAt        time.Time              // parsed send time captured in the first schedule step
+	pendingScheduleAt time.Time              // set while editing a scheduled proposal: Enter schedules for this time, not now
+	recorder          gowhisper.Recorder
+	recording         bool
+	recordCancel      context.CancelFunc // cancels the in-progress recording
+	recordDiscard     bool               // set when the user cancels instead of stopping
+	qrCode            string             // non-empty while waiting for QR scan
+	width             int
+	height            int
 }
 
 func NewApp(client *ipc.Client) App {
@@ -157,6 +170,10 @@ func (a App) Init() tea.Cmd {
 		waitForEvent(a.client.Events()),
 		func() tea.Msg {
 			_ = a.client.SendCommand(ipc.Command{Type: ipc.CmdLoadChats})
+			return nil
+		},
+		func() tea.Msg {
+			_ = a.client.SendCommand(ipc.Command{Type: ipc.CmdLoadScheduled})
 			return nil
 		},
 	)
@@ -262,11 +279,15 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != "" {
 			a.statusBar.notice = "AI: " + msg.err
 		} else {
-			a.pendingPropose = &proposal{
+			p := &proposal{
 				chatJID:     msg.chatJID,
 				contactName: a.chatList.nameFor(msg.chatJID),
 				text:        msg.text,
 			}
+			if msg.sendAt > 0 {
+				p.sendAt = time.Unix(msg.sendAt, 0)
+			}
+			a.pendingPropose = p
 			a.statusBar.notice = ""
 		}
 		return a, waitForEvent(a.client.Events())
@@ -303,6 +324,16 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.chatList.focused = false
 		a.msgPane.focused = true
 		a.statusBar.notice = "review and Enter to run the assistant"
+		return a, waitForEvent(a.client.Events())
+
+	case scheduledLoaded:
+		a.scheduled = msg.list
+		if a.scheduleCursor >= len(a.scheduled) {
+			a.scheduleCursor = len(a.scheduled) - 1
+		}
+		if a.scheduleCursor < 0 {
+			a.scheduleCursor = 0
+		}
 		return a, waitForEvent(a.client.Events())
 
 	case unknownEvent:
@@ -399,6 +430,48 @@ func (a *App) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
+// handleScheduleKey drives the two-step schedule composer: first the send time,
+// then the message text. esc cancels either step.
+func (a *App) handleScheduleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		a.statusBar.mode = modeNormal
+		a.scheduleWhenSet = false
+		a.inputBox.reset()
+		a.inputBox.blur()
+		a.statusBar.notice = ""
+		return a, nil
+	case "enter":
+		if !a.scheduleWhenSet {
+			when, err := parseScheduleTime(a.inputBox.value(), time.Now())
+			if err != nil {
+				a.statusBar.notice = "schedule: " + err.Error()
+				return a, nil
+			}
+			a.scheduleAt = when
+			a.scheduleWhenSet = true
+			a.inputBox.reset()
+			a.statusBar.notice = "Schedule for " + formatScheduleTime(when) + " — type the message"
+			return a, nil
+		}
+		text := strings.TrimSpace(a.inputBox.value())
+		jid, when := a.activeChatJID, a.scheduleAt
+		a.statusBar.mode = modeNormal
+		a.scheduleWhenSet = false
+		a.inputBox.reset()
+		a.inputBox.blur()
+		if text == "" || jid == "" {
+			a.statusBar.notice = ""
+			return a, nil
+		}
+		a.statusBar.notice = "scheduled for " + formatScheduleTime(when)
+		return a, sendScheduleMessage(a.client, jid, text, when)
+	}
+	var cmd tea.Cmd
+	a.inputBox, cmd = a.inputBox.update(msg)
+	return a, cmd
+}
+
 func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// While recording: V/enter stop and transcribe, esc discards.
 	if a.recording {
@@ -427,8 +500,12 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		p := a.pendingPropose
 		switch msg.String() {
 		case "y":
-			jid, text, name := p.chatJID, p.text, p.contactName
+			jid, text, name, at := p.chatJID, p.text, p.contactName, p.sendAt
 			a.pendingPropose = nil
+			if !at.IsZero() {
+				a.statusBar.notice = "scheduled for " + name + " at " + formatScheduleTime(at)
+				return a, sendScheduleMessage(a.client, jid, text, at)
+			}
 			go func() { _ = a.client.SendCommand(ipc.Command{Type: ipc.CmdSend, JID: jid, Text: text}) }()
 			a.statusBar.notice = "sent to " + name
 			return a, nil
@@ -440,7 +517,12 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.inputBox.focus()
 			a.chatList.focused = false
 			a.msgPane.focused = true
-			a.statusBar.notice = "editing — Enter to send to " + p.contactName
+			if !p.sendAt.IsZero() {
+				a.pendingScheduleAt = p.sendAt
+				a.statusBar.notice = "editing — Enter to schedule for " + p.contactName + " at " + formatScheduleTime(p.sendAt)
+			} else {
+				a.statusBar.notice = "editing — Enter to send to " + p.contactName
+			}
 			return a, sendLoadMessages(a.client, p.chatJID)
 		case "n", "esc":
 			a.pendingPropose = nil
@@ -449,8 +531,33 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil // ignore other keys while the proposal is up
 	}
+	// The scheduled-messages overlay is modal: j/k select, d cancels, esc closes.
+	if a.showSchedule {
+		switch msg.String() {
+		case "esc", "q", "T":
+			a.showSchedule = false
+		case "j", "down":
+			if a.scheduleCursor < len(a.scheduled)-1 {
+				a.scheduleCursor++
+			}
+		case "k", "up":
+			if a.scheduleCursor > 0 {
+				a.scheduleCursor--
+			}
+		case "d", "x":
+			if a.scheduleCursor < len(a.scheduled) {
+				id := a.scheduled[a.scheduleCursor].ID
+				a.statusBar.notice = "cancelled scheduled message"
+				return a, sendCancelScheduled(a.client, id)
+			}
+		}
+		return a, nil
+	}
 	if a.statusBar.mode == modeSearch {
 		return a.handleSearchKey(msg)
+	}
+	if a.statusBar.mode == modeSchedule {
+		return a.handleScheduleKey(msg)
 	}
 	if a.statusBar.mode == modeInsert {
 		switch msg.String() {
@@ -458,10 +565,22 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.statusBar.mode = modeNormal
 			a.inputBox.blur()
 			a.replyTo = nil
+			a.pendingScheduleAt = time.Time{}
 			a.statusBar.notice = ""
 			return a, nil
 		case "enter":
-			text := a.inputBox.value()
+			text := strings.TrimSpace(a.inputBox.value())
+			// Editing a scheduled proposal keeps its send time — Enter reschedules,
+			// it does not send now.
+			if text != "" && a.activeChatJID != "" && !a.pendingScheduleAt.IsZero() {
+				at := a.pendingScheduleAt
+				cmd := sendScheduleMessage(a.client, a.activeChatJID, text, at)
+				a.inputBox.reset()
+				a.replyTo = nil
+				a.pendingScheduleAt = time.Time{}
+				a.statusBar.notice = "scheduled for " + formatScheduleTime(at)
+				return a, cmd
+			}
 			if text != "" && a.activeChatJID != "" {
 				cmd := ipc.Command{Type: ipc.CmdSend, JID: a.activeChatJID, Text: text}
 				if a.replyTo != nil {
@@ -598,6 +717,22 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.statusBar.notice = "summarizing…"
 			return a, sendAISummarize(a.client, a.activeChatJID, reqID)
 		}
+	case "S":
+		if a.activeChatJID != "" {
+			a.statusBar.mode = modeSchedule
+			a.scheduleWhenSet = false
+			a.scheduleAt = time.Time{}
+			a.focus = panelMessages
+			a.inputBox.reset()
+			a.inputBox.focus()
+			a.chatList.focused = false
+			a.msgPane.focused = true
+			a.statusBar.notice = "Schedule — when? (e.g. 30m, 2h, 18:00, tomorrow 9am)"
+		}
+	case "T":
+		a.showSchedule = true
+		a.scheduleCursor = 0
+		return a, sendLoadScheduled(a.client)
 	case "/":
 		a.statusBar.mode = modeSearch
 		a.statusBar.query = ""
@@ -801,6 +936,42 @@ func sendAISummarize(client *ipc.Client, chatJID, reqID string) tea.Cmd {
 	}
 }
 
+// sendScheduleMessage queues a message to be sent at the given time. The daemon
+// broadcasts the updated pending list back as a scheduledLoaded event.
+func sendScheduleMessage(client *ipc.Client, jid, text string, at time.Time) tea.Cmd {
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{
+			Type:   ipc.CmdScheduleMessage,
+			JID:    jid,
+			Text:   text,
+			SendAt: at.Unix(),
+		}); err != nil {
+			log.Printf("ui: sendScheduleMessage: %v", err)
+		}
+		return nil
+	}
+}
+
+// sendLoadScheduled asks the daemon for the current pending scheduled messages.
+func sendLoadScheduled(client *ipc.Client) tea.Cmd {
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{Type: ipc.CmdLoadScheduled}); err != nil {
+			log.Printf("ui: sendLoadScheduled: %v", err)
+		}
+		return nil
+	}
+}
+
+// sendCancelScheduled cancels a pending scheduled message by ID.
+func sendCancelScheduled(client *ipc.Client, id string) tea.Cmd {
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{Type: ipc.CmdCancelScheduled, ScheduledID: id}); err != nil {
+			log.Printf("ui: sendCancelScheduled: %v", err)
+		}
+		return nil
+	}
+}
+
 // openExternal opens a file path or URL in the OS default application
 // (macOS `open`: files in their default app, URLs in the default browser).
 func openExternal(target string) tea.Cmd {
@@ -831,6 +1002,114 @@ var urlRe = regexp.MustCompile(`https?://[^\s]+`)
 // firstURL returns the first link in s, or "" if there is none.
 func firstURL(s string) string {
 	return strings.TrimRight(urlRe.FindString(s), ".,;:!?)]}'\"")
+}
+
+// clockRe matches a "HH:MM" wall-clock time.
+var clockRe = regexp.MustCompile(`^(\d{1,2}):(\d{2})$`)
+
+// unitRe matches one "<number><unit>" clause of a duration phrase, e.g. "5 min"
+// or "2h". Clauses can be chained: "1 hour 30 minutes".
+var unitRe = regexp.MustCompile(`(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)`)
+
+// parseScheduleTime turns a short human time into an absolute send time relative
+// to now. It accepts duration phrases ("30m", "1 hour 30 minutes", "in 5 min"),
+// whole days ("2d"), a wall-clock time ("18:00", rolled to tomorrow if already
+// past), and "tomorrow" with an optional time (defaults to 09:00).
+func parseScheduleTime(s string, now time.Time) (time.Time, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return time.Time{}, fmt.Errorf("enter a time")
+	}
+	// "in 5 minutes" reads the same as "5 minutes".
+	if rest, ok := strings.CutPrefix(s, "in "); ok {
+		s = strings.TrimSpace(rest)
+	}
+
+	if rest, ok := strings.CutPrefix(s, "tomorrow"); ok {
+		clock := strings.TrimSpace(rest)
+		h, m := 9, 0
+		if clock != "" {
+			var err error
+			if h, m, err = parseClock(clock); err != nil {
+				return time.Time{}, err
+			}
+		}
+		d := now.AddDate(0, 0, 1)
+		return time.Date(d.Year(), d.Month(), d.Day(), h, m, 0, 0, now.Location()), nil
+	}
+
+	if clockRe.MatchString(s) {
+		h, m, err := parseClock(s)
+		if err != nil {
+			return time.Time{}, err
+		}
+		at := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
+		if !at.After(now) {
+			at = at.AddDate(0, 0, 1) // already passed today — mean tomorrow
+		}
+		return at, nil
+	}
+
+	if d, ok := parseDurationPhrase(s); ok {
+		if d <= 0 {
+			return time.Time{}, fmt.Errorf("time must be in the future")
+		}
+		return now.Add(d), nil
+	}
+
+	return time.Time{}, fmt.Errorf("unrecognized time %q", s)
+}
+
+// parseDurationPhrase sums the "<number><unit>" clauses in s (e.g. "1h30m",
+// "1 hour 30 minutes", "45s"). It returns false unless the whole string is
+// clauses, so "soon" or "5 apples" is rejected rather than silently parsed.
+func parseDurationPhrase(s string) (time.Duration, bool) {
+	matches := unitRe.FindAllStringSubmatch(s, -1)
+	if len(matches) == 0 {
+		return 0, false
+	}
+	if leftover := strings.TrimSpace(unitRe.ReplaceAllString(s, " ")); leftover != "" {
+		return 0, false
+	}
+	var total time.Duration
+	for _, m := range matches {
+		n, _ := strconv.Atoi(m[1])
+		switch unit := m[2]; {
+		case strings.HasPrefix(unit, "s"):
+			total += time.Duration(n) * time.Second
+		case unit == "m" || strings.HasPrefix(unit, "min"):
+			total += time.Duration(n) * time.Minute
+		case strings.HasPrefix(unit, "h"):
+			total += time.Duration(n) * time.Hour
+		case strings.HasPrefix(unit, "d"):
+			total += time.Duration(n) * 24 * time.Hour
+		}
+	}
+	return total, true
+}
+
+// parseClock parses "HH:MM" into hours and minutes, validating the ranges.
+func parseClock(s string) (int, int, error) {
+	m := clockRe.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return 0, 0, fmt.Errorf("use HH:MM")
+	}
+	h, _ := strconv.Atoi(m[1])
+	min, _ := strconv.Atoi(m[2])
+	if h > 23 || min > 59 {
+		return 0, 0, fmt.Errorf("invalid time")
+	}
+	return h, min, nil
+}
+
+// formatScheduleTime renders a send time compactly: just the clock if it's
+// today, otherwise weekday + clock.
+func formatScheduleTime(t time.Time) string {
+	now := time.Now()
+	if t.YearDay() == now.YearDay() && t.Year() == now.Year() {
+		return t.Format("15:04")
+	}
+	return t.Format("Mon 15:04")
 }
 
 // replyLabel builds a short "sender: preview" label for the reply indicator.
@@ -897,6 +1176,34 @@ func (a *App) layout() {
 	a.statusBar.width = a.width
 }
 
+// scheduleOverlay renders the pending scheduled messages with the current
+// selection highlighted.
+func (a App) scheduleOverlay() string {
+	header := styleMuted.Render("Scheduled messages — [j/k] move   [d] cancel   [esc] close")
+	if len(a.scheduled) == 0 {
+		return header + "\n\n" + styleMuted.Render("Nothing scheduled. Open a chat and press S to schedule a message.")
+	}
+	var b strings.Builder
+	b.WriteString(header + "\n\n")
+	for i, sm := range a.scheduled {
+		name := stripZWJ(sm.ChatName)
+		if name == "" {
+			name = sm.ChatJID
+		}
+		preview := stripZWJ(strings.ReplaceAll(sm.Text, "\n", " "))
+		if r := []rune(preview); len(r) > 48 {
+			preview = string(r[:48]) + "…"
+		}
+		line := fmt.Sprintf("%s  %s — %s", formatScheduleTime(sm.SendAt), name, preview)
+		if i == a.scheduleCursor {
+			b.WriteString(styleModeSearch.Render("▸ "+line) + "\n")
+		} else {
+			b.WriteString("  " + line + "\n")
+		}
+	}
+	return b.String()
+}
+
 func (a App) View() string {
 	if a.qrCode != "" {
 		var b strings.Builder
@@ -919,10 +1226,17 @@ func (a App) View() string {
 	switch {
 	case a.pendingPropose != nil:
 		p := a.pendingPropose
-		content = overlay("Send to " + p.contactName + "?\n\n" + p.text + "\n\n" +
-			styleMuted.Render("[y] send   [e] edit   [n] cancel"))
+		title := "Send to " + p.contactName + "?"
+		hint := "[y] send   [e] edit   [n] cancel"
+		if !p.sendAt.IsZero() {
+			title = "Schedule for " + p.contactName + " at " + formatScheduleTime(p.sendAt) + "?"
+			hint = "[y] schedule   [e] edit   [n] cancel"
+		}
+		content = overlay(title + "\n\n" + p.text + "\n\n" + styleMuted.Render(hint))
 	case a.aiSummary != "":
 		content = overlay(styleMuted.Render("Summary — press any key to close") + "\n\n" + a.aiSummary)
+	case a.showSchedule:
+		content = overlay(a.scheduleOverlay())
 	}
 	return lipgloss.JoinVertical(
 		lipgloss.Left,

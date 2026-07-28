@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
 )
@@ -15,12 +16,17 @@ const (
 	assistantMaxSteps  = 5
 )
 
-const assistantSystem = `You help the user send a WhatsApp message described in natural language.
+// assistantSystemPrompt builds the system prompt, embedding the current local
+// time so the model can turn "tomorrow 9am" into a send delay.
+func assistantSystemPrompt(now time.Time) string {
+	return `You help the user send a WhatsApp message described in natural language.
 Use search_chats to find the recipient chat by name. Use get_recent_messages only if you need context to write the message.
 Once you know the recipient chat and the message text, call propose_message with that chat's jid and the message text.
 ` + styleGuidance + `
-You never send anything yourself — propose_message only proposes a message; the user reviews and sends it.
+If the user asks to send later ("in 5 minutes", "in an hour", "tomorrow at 9am"), set send_in_minutes on propose_message to the number of minutes from now. The current local time is ` + now.Format("Monday 2006-01-02 15:04") + `. Omit send_in_minutes (or use 0) to send immediately.
+You never send anything yourself — propose_message only proposes a message; the user reviews and sends or schedules it.
 If no chat matches, reply with a short plain-text explanation instead of calling propose_message.`
+}
 
 // RunAssistant runs the tool-use loop and returns the proposed message. It never
 // sends — propose_message is a terminal tool the caller intercepts.
@@ -29,13 +35,14 @@ func (p *anthropicProvider) RunAssistant(ctx context.Context, instruction string
 		anthropic.NewUserMessage(anthropic.NewTextBlock(instruction)),
 	}
 	toolDefs := assistantTools()
+	system := assistantSystemPrompt(time.Now())
 	usage := Result{Model: string(p.model)}
 
 	for step := 0; step < assistantMaxSteps; step++ {
 		msg, err := p.client.Messages.New(ctx, anthropic.MessageNewParams{
 			Model:     p.model,
 			MaxTokens: assistantMaxTokens,
-			System:    []anthropic.TextBlockParam{{Text: assistantSystem}},
+			System:    []anthropic.TextBlockParam{{Text: system}},
 			Messages:  messages,
 			Tools:     toolDefs,
 		})
@@ -65,8 +72,9 @@ func (p *anthropicProvider) RunAssistant(ctx context.Context, instruction string
 			switch tu.Name {
 			case "propose_message":
 				var in struct {
-					ChatJID string `json:"chat_jid"`
-					Text    string `json:"text"`
+					ChatJID       string `json:"chat_jid"`
+					Text          string `json:"text"`
+					SendInMinutes int    `json:"send_in_minutes"`
 				}
 				if err := json.Unmarshal([]byte(raw), &in); err != nil {
 					return nil, usage, fmt.Errorf("bad propose_message input: %w", err)
@@ -74,7 +82,10 @@ func (p *anthropicProvider) RunAssistant(ctx context.Context, instruction string
 				if in.ChatJID == "" || strings.TrimSpace(in.Text) == "" {
 					return nil, usage, errors.New("the assistant proposed an incomplete message")
 				}
-				return &ProposedMessage{ChatJID: in.ChatJID, Text: in.Text}, usage, nil
+				if in.SendInMinutes < 0 {
+					in.SendInMinutes = 0
+				}
+				return &ProposedMessage{ChatJID: in.ChatJID, Text: in.Text, DelayMinutes: in.SendInMinutes}, usage, nil
 
 			case "search_chats":
 				var in struct {
@@ -135,8 +146,9 @@ func assistantTools() []anthropic.ToolUnionParam {
 		Description: anthropic.String("Propose the message to send. This does NOT send it — it returns the proposal to the user to review and confirm."),
 		InputSchema: anthropic.ToolInputSchemaParam{
 			Properties: map[string]any{
-				"chat_jid": map[string]any{"type": "string", "description": "The recipient chat's jid"},
-				"text":     map[string]any{"type": "string", "description": "The message to send"},
+				"chat_jid":        map[string]any{"type": "string", "description": "The recipient chat's jid"},
+				"text":            map[string]any{"type": "string", "description": "The message to send"},
+				"send_in_minutes": map[string]any{"type": "integer", "description": "Minutes from now to send the message later; omit or 0 to send immediately"},
 			},
 			Required: []string{"chat_jid", "text"},
 		},
