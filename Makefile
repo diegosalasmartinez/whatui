@@ -7,11 +7,15 @@ BINDIR ?= $(HOME)/.local/bin
 # outside TCC-protected ~/Documents so the launchd agent can read it. Override
 # with WHATUI_DATA_DIR (the daemon honors the same variable).
 DATADIR ?= $(HOME)/.whatui
+# Build tags for the daemon. Set TAGS=whisper_cgo to link whisper.cpp in-process
+# instead of shelling out to whisper-cli (requires whisper-cpp headers/libs and a
+# native arm64 Go toolchain on Apple Silicon).
+TAGS ?=
 
 .PHONY: build install pair update uninstall logs
 
 build:
-	go build -o $(DAEMON) ./cmd/whatuid/
+	go build -tags "$(TAGS)" -o $(DAEMON) ./cmd/whatuid/
 	go build -o $(BINARY) ./cmd/whatui/
 
 # Seed the user's config into the data dir on first run; never clobber an edited one.

@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -25,6 +23,8 @@ import (
 
 // buildTranscriber returns a whisper transcriber if a model is available, else
 // nil (voice disabled). The model comes from config or ~/.whatui/ggml-base.bin.
+// The backend (shell-out vs in-process CGO) is selected by build tag; see
+// newTranscriber in voice_cli.go / voice_native.go.
 func buildTranscriber(cfg config.VoiceConfig) gowhisper.Transcriber {
 	model := cfg.Model
 	if model == "" {
@@ -36,33 +36,7 @@ func buildTranscriber(cfg config.VoiceConfig) gowhisper.Transcriber {
 		log.Println("voice transcription disabled (no whisper model found)")
 		return nil
 	}
-	t := gowhisper.NewCLITranscriber(model)
-	// launchd gives the daemon a minimal PATH without Homebrew, so resolve the
-	// whisper-cli binary to an absolute path.
-	if cfg.Binary != "" {
-		t.Binary = cfg.Binary
-	} else {
-		t.Binary = resolveBinary("whisper-cli")
-	}
-	if cfg.Language != "" {
-		t.Language = cfg.Language
-	}
-	log.Printf("voice transcription enabled (model %s, binary %s)", model, t.Binary)
-	return t
-}
-
-// resolveBinary finds an executable by name, falling back to the common Homebrew
-// locations that launchd's minimal PATH omits.
-func resolveBinary(name string) string {
-	if p, err := exec.LookPath(name); err == nil {
-		return p
-	}
-	for _, dir := range []string{"/opt/homebrew/bin", "/usr/local/bin"} {
-		if p := filepath.Join(dir, name); fileExists(p) {
-			return p
-		}
-	}
-	return name
+	return newTranscriber(cfg, model)
 }
 
 func fileExists(path string) bool {

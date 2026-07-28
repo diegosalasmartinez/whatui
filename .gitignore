@@ -5,6 +5,6 @@ whatui-data.db
 *.png
 whatui.log
 whatuid.log
-# compiled binaries
-whatui
-whatuid
+# compiled binaries (anchored to repo root so cmd/whatui and cmd/whatuid are tracked)
+/whatui
+/whatuid

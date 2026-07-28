@@ -175,6 +175,17 @@ recording is deleted afterward. See
 [go-whisper](https://github.com/diegosalasmartinez/go-whisper) — the recording
 and transcription library, developed as a separate module.
 
+By default the daemon shells out to `whisper-cli`. To link whisper.cpp directly
+and load the model once for the daemon's lifetime, build with the tag:
+
+```bash
+make install TAGS=whisper_cgo
+```
+
+This needs the whisper-cpp headers and libraries at link time (Homebrew provides
+them) and a native arm64 Go toolchain on Apple Silicon. The default build has
+neither requirement, so leave the tag off unless you want the in-process backend.
+
 It's opt-in and off unless an Anthropic API key is present. The daemon (not the
 TUI) holds the key; because launchd doesn't inherit your shell environment, put
 it in a file:
