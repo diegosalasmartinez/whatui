@@ -63,5 +63,6 @@ type Provider interface {
 	Complete(ctx context.Context, p Prompt) (Result, error)
 	// RunAssistant runs a tool-use loop: the model may call the read-only tools
 	// to find a chat and read context, then proposes a message. It never sends.
-	RunAssistant(ctx context.Context, instruction string, tools Tools) (*ProposedMessage, Result, error)
+	// style is the writing guidance to follow (a learned profile or the baseline).
+	RunAssistant(ctx context.Context, instruction, style string, tools Tools) (*ProposedMessage, Result, error)
 }

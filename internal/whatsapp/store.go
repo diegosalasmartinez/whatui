@@ -326,6 +326,31 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 	return msgs, rows.Err()
 }
 
+// RecentSentTexts returns the text of the user's most recent outgoing messages
+// across all chats, newest first, skipping empties and media placeholders. Used
+// to learn the user's writing style.
+func (s *store) RecentSentTexts(ctx context.Context, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT content FROM messages
+		WHERE is_from_me = 1 AND content != '' AND media_type = ''
+		ORDER BY timestamp DESC
+		LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var texts []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		texts = append(texts, c)
+	}
+	return texts, rows.Err()
+}
+
 // QuotedInfo returns the fields needed to quote a message in a reply: the
 // sender JID (for ContextInfo.Participant), its display name, text content, and
 // any stored media proto (used as the quoted message body when present).

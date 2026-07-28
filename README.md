@@ -127,6 +127,10 @@ active_until = "00:00"  # don't notify after this time (00:00 = midnight)
 contact  = "Alex"
 triggers = ["lunch", "food", "hungry"]
 response = "on my way"
+
+# Learn your writing style from your own sent messages (needs AI enabled).
+[style]
+enabled = true
 ```
 
 After editing, restart the daemon: `make update`
@@ -167,6 +171,19 @@ Ask it to send later and it schedules instead: "in five minutes ask Jeeson if he
 wants to play Fortnite" proposes the message with a send time, and confirming
 queues it (see [Scheduled messages](#scheduled-messages)). The same works by
 voice with `v`.
+
+### Learning your writing style
+
+Instead of hand-writing rules like "don't use slang", the daemon learns how you
+write. On a schedule it takes a sample of your own **sent** messages, derives a
+short profile of your voice — language, tone, length, punctuation, emoji habits,
+and the things you never say — and feeds it to the drafting, rewrite, and
+assistant features so their output sounds like you.
+
+The profile is saved to `~/.whatui/style-profile.txt`, which you can read to see
+what it learned and edit if you want to steer it. Only your own sent messages are
+analyzed, and only when AI is enabled; it's on by default and turned off with
+`enabled = false` under `[style]`.
 
 ### Voice input
 

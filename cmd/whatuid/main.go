@@ -18,6 +18,7 @@ import (
 	"github.com/diegosalas/whatui/internal/ipc"
 	"github.com/diegosalas/whatui/internal/notify"
 	"github.com/diegosalas/whatui/internal/paths"
+	"github.com/diegosalas/whatui/internal/style"
 	"github.com/diegosalas/whatui/internal/whatsapp"
 )
 
@@ -95,6 +96,20 @@ func main() {
 		log.Println("AI reply drafting disabled (no ANTHROPIC_API_KEY)")
 	}
 
+	// The style learner derives how the user writes from their sent messages and
+	// feeds it to the AI features. It needs AI enabled and is on unless disabled.
+	var learner *style.Learner
+	if aiService != nil && cfg.Style.Enabled {
+		learner = style.NewLearner(
+			aiService, client,
+			paths.Data("style-profile.txt"),
+			time.Duration(cfg.Style.IntervalHours)*time.Hour,
+			cfg.Style.SampleSize,
+		)
+		aiService.SetStyleSource(learner.Current)
+		log.Println("writing-style learning enabled")
+	}
+
 	// Voice input is opt-in: enabled when a whisper.cpp model is available.
 	transcriber := buildTranscriber(cfg.Voice)
 
@@ -131,6 +146,11 @@ func main() {
 	client.CleanupLIDChats(ctx)
 	// Backfill group sender names left as bare numbers by an earlier history sync.
 	client.BackfillGroupSenderNames(ctx)
+
+	// Start learning the user's writing style now that message history is loaded.
+	if learner != nil {
+		go learner.Run(ctx)
+	}
 
 	<-ctx.Done()
 	log.Println("daemon exiting")

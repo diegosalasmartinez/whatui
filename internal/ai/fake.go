@@ -20,7 +20,7 @@ func (f *FakeProvider) Complete(_ context.Context, p Prompt) (Result, error) {
 	return f.Result, nil
 }
 
-func (f *FakeProvider) RunAssistant(_ context.Context, instruction string, _ Tools) (*ProposedMessage, Result, error) {
+func (f *FakeProvider) RunAssistant(_ context.Context, instruction, _ string, _ Tools) (*ProposedMessage, Result, error) {
 	f.Instructions = append(f.Instructions, instruction)
 	if f.Err != nil {
 		return nil, Result{}, f.Err

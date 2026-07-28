@@ -15,11 +15,46 @@ const (
 // Service builds task-specific prompts, calls the provider, and validates the
 // result. It never sends a message — output goes back to the TUI for the user.
 type Service struct {
-	provider Provider
+	provider    Provider
+	styleSource func() string // returns the learned style profile, or "" for the baseline
 }
 
 func NewService(provider Provider) *Service {
 	return &Service{provider: provider}
+}
+
+// SetStyleSource installs a callback that returns the current learned writing
+// style. When it returns a non-empty profile, prompts follow it instead of the
+// neutral baseline. Safe to leave unset.
+func (s *Service) SetStyleSource(fn func() string) {
+	s.styleSource = fn
+}
+
+// styleText resolves the style guidance for a prompt: the learned profile when
+// available, otherwise the neutral baseline.
+func (s *Service) styleText() string {
+	if s.styleSource == nil {
+		return styleGuidance
+	}
+	return styleInstructions(s.styleSource())
+}
+
+// ExtractStyle derives a writing-style profile from a sample of the user's own
+// sent messages. Used by the style learner; it does not send anything.
+func (s *Service) ExtractStyle(ctx context.Context, samples []string) (string, error) {
+	if len(samples) == 0 {
+		return "", errors.New("no messages to learn from")
+	}
+	system, user := buildStyleExtractionPrompt(samples)
+	r, err := s.provider.Complete(ctx, Prompt{System: system, User: user, MaxTokens: 512})
+	if err != nil {
+		return "", err
+	}
+	profile := strings.TrimSpace(r.Text)
+	if profile == "" {
+		return "", errors.New("model returned an empty style profile")
+	}
+	return profile, nil
 }
 
 // GenerateReplyRequest asks for a draft reply given recent context.
@@ -32,7 +67,7 @@ type GenerateReplyRequest struct {
 
 // GenerateReply drafts a new reply from an instruction and recent context.
 func (s *Service) GenerateReply(ctx context.Context, req GenerateReplyRequest) (Result, error) {
-	system, user := buildReplyPrompt(req)
+	system, user := buildReplyPrompt(req, s.styleText())
 	r, err := s.provider.Complete(ctx, Prompt{System: system, User: user, MaxTokens: 512})
 	if err != nil {
 		return Result{}, err
@@ -49,7 +84,7 @@ type RewriteRequest struct {
 
 // RewriteDraft rewrites the given draft according to the transform instruction.
 func (s *Service) RewriteDraft(ctx context.Context, req RewriteRequest) (Result, error) {
-	system, user := buildRewritePrompt(req)
+	system, user := buildRewritePrompt(req, s.styleText())
 	r, err := s.provider.Complete(ctx, Prompt{System: system, User: user, MaxTokens: 512})
 	if err != nil {
 		return Result{}, err
@@ -85,7 +120,7 @@ func (s *Service) Summarize(ctx context.Context, req SummarizeRequest) (Result, 
 // proposes to send. The caller shows it to the user for confirmation before
 // sending — this never sends anything.
 func (s *Service) RunAssistant(ctx context.Context, instruction string, tools Tools) (*ProposedMessage, error) {
-	prop, _, err := s.provider.RunAssistant(ctx, instruction, tools)
+	prop, _, err := s.provider.RunAssistant(ctx, instruction, s.styleText(), tools)
 	if err != nil {
 		return nil, err
 	}

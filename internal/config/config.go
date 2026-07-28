@@ -13,6 +13,17 @@ type Config struct {
 	AutoReplies   []AutoReplyRule     `toml:"auto_reply"`
 	AI            AIConfig            `toml:"ai"`
 	Voice         VoiceConfig         `toml:"voice"`
+	Style         StyleConfig         `toml:"style"`
+}
+
+// StyleConfig configures the writing-style learner: the daemon periodically
+// derives a profile of how the user writes from their own sent messages and
+// feeds it to the AI features so drafts sound like them. Requires AI to be
+// enabled. On by default; set enabled = false to turn it off.
+type StyleConfig struct {
+	Enabled       bool `toml:"enabled"`
+	IntervalHours int  `toml:"interval_hours"` // how often to refresh; 0 uses the default (12)
+	SampleSize    int  `toml:"sample_size"`    // sent messages to analyze; 0 uses the default (120)
 }
 
 // VoiceConfig configures voice input (whisper.cpp transcription). If Model is
@@ -49,6 +60,7 @@ type NotificationsConfig struct {
 var defaults = Config{
 	Theme:    "dark",
 	Keybinds: map[string]string{},
+	Style:    StyleConfig{Enabled: true},
 }
 
 func Load(path string) (Config, error) {

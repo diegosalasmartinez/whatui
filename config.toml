@@ -20,3 +20,12 @@ active_until = "00:00"  # don't notify after this time (00:00 = midnight)
 contact  = "Alex"
 triggers = ["lunch", "food", "hungry"]
 response = "on my way"
+
+# Writing-style learning. When AI is enabled, the daemon periodically learns how
+# you write from your own sent messages and feeds that profile to the AI features
+# so drafts sound like you — no need to hand-write style rules. The learned
+# profile is saved to ~/.whatui/style-profile.txt (readable and editable).
+[style]
+enabled = true
+# interval_hours = 12   # how often to refresh the profile
+# sample_size    = 120  # how many recent sent messages to analyze

@@ -17,12 +17,13 @@ const (
 )
 
 // assistantSystemPrompt builds the system prompt, embedding the current local
-// time so the model can turn "tomorrow 9am" into a send delay.
-func assistantSystemPrompt(now time.Time) string {
+// time so the model can turn "tomorrow 9am" into a send delay. style is the
+// writing guidance to follow (a learned profile or the neutral baseline).
+func assistantSystemPrompt(now time.Time, style string) string {
 	return `You help the user send a WhatsApp message described in natural language.
 Use search_chats to find the recipient chat by name. Use get_recent_messages only if you need context to write the message.
 Once you know the recipient chat and the message text, call propose_message with that chat's jid and the message text.
-` + styleGuidance + `
+` + style + `
 If the user asks to send later ("in 5 minutes", "in an hour", "tomorrow at 9am"), set send_in_minutes on propose_message to the number of minutes from now. The current local time is ` + now.Format("Monday 2006-01-02 15:04") + `. Omit send_in_minutes (or use 0) to send immediately.
 You never send anything yourself — propose_message only proposes a message; the user reviews and sends or schedules it.
 If no chat matches, reply with a short plain-text explanation instead of calling propose_message.`
@@ -30,12 +31,12 @@ If no chat matches, reply with a short plain-text explanation instead of calling
 
 // RunAssistant runs the tool-use loop and returns the proposed message. It never
 // sends — propose_message is a terminal tool the caller intercepts.
-func (p *anthropicProvider) RunAssistant(ctx context.Context, instruction string, tools Tools) (*ProposedMessage, Result, error) {
+func (p *anthropicProvider) RunAssistant(ctx context.Context, instruction, style string, tools Tools) (*ProposedMessage, Result, error) {
 	messages := []anthropic.MessageParam{
 		anthropic.NewUserMessage(anthropic.NewTextBlock(instruction)),
 	}
 	toolDefs := assistantTools()
-	system := assistantSystemPrompt(time.Now())
+	system := assistantSystemPrompt(time.Now(), style)
 	usage := Result{Model: string(p.model)}
 
 	for step := 0; step < assistantMaxSteps; step++ {

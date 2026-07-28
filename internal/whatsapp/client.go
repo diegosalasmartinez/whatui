@@ -83,6 +83,12 @@ func (c *Client) LoadReactionsForChat(ctx context.Context, chatJID string) (map[
 	return c.store.LoadReactionsForChat(ctx, chatJID)
 }
 
+// RecentSentTexts returns the user's most recent outgoing message texts, newest
+// first, for learning their writing style.
+func (c *Client) RecentSentTexts(ctx context.Context, limit int) ([]string, error) {
+	return c.store.RecentSentTexts(ctx, limit)
+}
+
 func (c *Client) IsPaired() bool {
 	return c.wac.Store.ID != nil
 }
