@@ -100,6 +100,9 @@ type Event struct {
 	SendAt     int64              `json:"sendAt,omitempty"`     // for EvtAIProposal: unix send time when the assistant scheduled it
 	MessageIDs []string           `json:"messageIDs,omitempty"` // for EvtReceipt: messages that changed status
 	Status     int                `json:"status,omitempty"`     // for EvtReceipt: new delivery status
+	Typing     bool               `json:"typing,omitempty"`     // for EvtTyping: contact is composing
+	Online     bool               `json:"online,omitempty"`     // for EvtPresence: contact is online
+	LastSeen   int64              `json:"lastSeen,omitempty"`   // for EvtPresence: unix last-seen time (0 if hidden)
 }
 
 const (
@@ -117,4 +120,6 @@ const (
 	EvtScheduledLoaded = "scheduledLoaded" // the current list of pending scheduled messages
 	EvtReminder        = "reminder"        // a watched contact is waiting on a reply (+ chatJID, text=name)
 	EvtReceipt         = "receipt"         // the user's sent messages advanced delivery status (+ chatJID, messageIDs, status)
+	EvtTyping          = "typing"          // a contact started/stopped composing (+ chatJID, typing)
+	EvtPresence        = "presence"        // a contact's online/last-seen changed (+ chatJID, online, lastSeen)
 )

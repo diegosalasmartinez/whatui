@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"sort"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
@@ -57,6 +58,23 @@ type ReceiptEvent struct {
 }
 
 func (ReceiptEvent) isEvent() {}
+
+// TypingEvent reports whether a contact is currently composing in a chat.
+type TypingEvent struct {
+	ChatJID string
+	Typing  bool
+}
+
+func (TypingEvent) isEvent() {}
+
+// PresenceEvent reports a contact's online state and last-seen time.
+type PresenceEvent struct {
+	ChatJID  string
+	Online   bool
+	LastSeen time.Time
+}
+
+func (PresenceEvent) isEvent() {}
 
 // msgType returns a short string describing the kind of WhatsApp message,
 // used for logging when a message has no displayable text.
@@ -199,6 +217,20 @@ func (c *Client) handleEvent(raw interface{}) {
 		}
 		select {
 		case c.eventsCh <- ReceiptEvent{ChatJID: chatJID, MessageIDs: ids, Status: status}:
+		default:
+		}
+
+	case *events.ChatPresence:
+		chatJID := c.normalizeJID(context.Background(), v.Chat).String()
+		select {
+		case c.eventsCh <- TypingEvent{ChatJID: chatJID, Typing: v.State == types.ChatPresenceComposing}:
+		default:
+		}
+
+	case *events.Presence:
+		chatJID := c.normalizeJID(context.Background(), v.From).String()
+		select {
+		case c.eventsCh <- PresenceEvent{ChatJID: chatJID, Online: !v.Unavailable, LastSeen: v.LastSeen}:
 		default:
 		}
 

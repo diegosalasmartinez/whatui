@@ -194,6 +194,14 @@ func main() {
 		go refreshWatched(ctx, client, notifier, cfg.Notifications)
 	}
 
+	// Broadcasting our own presence is what makes WhatsApp forward other users'
+	// typing and online state to us.
+	if cfg.Presence.SharePresence {
+		if err := client.SendPresenceAvailable(ctx); err != nil {
+			log.Printf("presence: %v", err)
+		}
+	}
+
 	<-ctx.Done()
 	log.Println("daemon exiting")
 }

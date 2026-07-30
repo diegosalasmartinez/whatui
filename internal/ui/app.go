@@ -77,6 +77,15 @@ type receiptReceived struct {
 	messageIDs []string
 	status     int
 }
+type typingReceived struct {
+	chatJID string
+	typing  bool
+}
+type presenceReceived struct {
+	chatJID  string
+	online   bool
+	lastSeen int64
+}
 
 // proposal is a message the assistant wants to send, awaiting confirmation.
 // A non-zero sendAt means the assistant scheduled it rather than sending now.
@@ -126,6 +135,10 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 			return reminderReceived{chatJID: evt.ChatJID, name: evt.Text}
 		case ipc.EvtReceipt:
 			return receiptReceived{chatJID: evt.ChatJID, messageIDs: evt.MessageIDs, status: evt.Status}
+		case ipc.EvtTyping:
+			return typingReceived{chatJID: evt.ChatJID, typing: evt.Typing}
+		case ipc.EvtPresence:
+			return presenceReceived{chatJID: evt.ChatJID, online: evt.Online, lastSeen: evt.LastSeen}
 		default:
 			log.Printf("ui: unhandled event type %q", evt.Type)
 			return unknownEvent{}
@@ -155,6 +168,9 @@ type App struct {
 	scheduleAt        time.Time              // parsed send time captured in the first schedule step
 	pendingScheduleAt time.Time              // set while editing a scheduled proposal: Enter schedules for this time, not now
 	reminders         map[string]string      // chat JID → contact name, for contacts waiting on a reply
+	chatTyping        bool                   // the open chat's contact is composing
+	chatOnline        bool                   // the open chat's contact is online
+	chatLastSeen      int64                  // the open chat's contact's last-seen unix time
 	recorder          gowhisper.Recorder
 	recording         bool
 	recordCancel      context.CancelFunc // cancels the in-progress recording
@@ -230,6 +246,10 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case msgReceived:
 		if msg.msg.ChatJID == a.activeChatJID {
 			a.msgPane.appendMessage(msg.msg)
+			if !msg.msg.IsFromMe && a.chatTyping {
+				a.chatTyping = false // they sent it, so they've stopped typing
+				a.refreshPresence()
+			}
 		} else if !msg.msg.IsFromMe {
 			// An incoming message in a chat we're not looking at: flag it.
 			a.chatList.unread[msg.msg.ChatJID] = true
@@ -244,6 +264,9 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.msgPane.setMessages(msg.messages)
 		a.activeChatJID = msg.chatJID
 		a.chatList.unread[msg.chatJID] = false // opening a chat marks it read
+		// Presence is per-chat; drop the previous chat's state until fresh events arrive.
+		a.chatTyping, a.chatOnline, a.chatLastSeen = false, false, 0
+		a.refreshPresence()
 		if _, ok := a.reminders[msg.chatJID]; ok {
 			delete(a.reminders, msg.chatJID)
 			delete(a.chatList.reminders, msg.chatJID)
@@ -367,6 +390,21 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					a.msgPane.messages[i].Status = msg.status
 				}
 			}
+		}
+		return a, waitForEvent(a.client.Events())
+
+	case typingReceived:
+		if msg.chatJID == a.activeChatJID {
+			a.chatTyping = msg.typing
+			a.refreshPresence()
+		}
+		return a, waitForEvent(a.client.Events())
+
+	case presenceReceived:
+		if msg.chatJID == a.activeChatJID {
+			a.chatOnline = msg.online
+			a.chatLastSeen = msg.lastSeen
+			a.refreshPresence()
 		}
 		return a, waitForEvent(a.client.Events())
 
@@ -617,7 +655,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.replyTo = nil
 			a.pendingScheduleAt = time.Time{}
 			a.statusBar.notice = ""
-			return a, nil
+			return a, sendTyping(a.client, a.activeChatJID, false)
 		case "enter":
 			text := strings.TrimSpace(a.inputBox.value())
 			// Editing a scheduled proposal keeps its send time — Enter reschedules,
@@ -629,7 +667,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				a.replyTo = nil
 				a.pendingScheduleAt = time.Time{}
 				a.statusBar.notice = "scheduled for " + formatScheduleTime(at)
-				return a, cmd
+				return a, tea.Batch(cmd, sendTyping(a.client, a.activeChatJID, false))
 			}
 			if text != "" && a.activeChatJID != "" {
 				cmd := ipc.Command{Type: ipc.CmdSend, JID: a.activeChatJID, Text: text}
@@ -641,7 +679,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			a.replyTo = nil
 			a.statusBar.notice = ""
-			return a, nil
+			return a, sendTyping(a.client, a.activeChatJID, false)
 		}
 		var cmd tea.Cmd
 		a.inputBox, cmd = a.inputBox.update(msg)
@@ -797,6 +835,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.inputBox.focus()
 		a.chatList.focused = false
 		a.msgPane.focused = true
+		return a, sendTyping(a.client, a.activeChatJID, true)
 	case "r":
 		if a.focus == panelMessages && a.activeChatJID != "" {
 			if m, ok := a.msgPane.selectedMessage(); ok {
@@ -805,6 +844,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				a.statusBar.mode = modeInsert
 				a.inputBox.focus()
 				a.statusBar.notice = "↰ reply to " + replyLabel(m)
+				return a, sendTyping(a.client, a.activeChatJID, true)
 			}
 		}
 	case "h":
@@ -1050,6 +1090,38 @@ func (a *App) refreshReminderStatus() {
 	}
 	sort.Strings(names)
 	a.statusBar.reminder = fmt.Sprintf("%d waiting: %s", len(names), strings.Join(names, ", "))
+}
+
+// refreshPresence sets the status-bar presence indicator for the open chat:
+// typing takes priority over online, which takes priority over a last-seen time.
+func (a *App) refreshPresence() {
+	switch {
+	case a.chatTyping:
+		a.statusBar.presence = "escribiendo…"
+	case a.chatOnline:
+		a.statusBar.presence = "en línea"
+	case a.chatLastSeen > 0:
+		a.statusBar.presence = "últ. vez " + time.Unix(a.chatLastSeen, 0).Format("15:04")
+	default:
+		a.statusBar.presence = ""
+	}
+}
+
+// sendTyping tells the daemon to broadcast the user's composing/paused state.
+func sendTyping(client *ipc.Client, chatJID string, composing bool) tea.Cmd {
+	if chatJID == "" {
+		return nil
+	}
+	state := "paused"
+	if composing {
+		state = "composing"
+	}
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{Type: ipc.CmdTyping, ChatJID: chatJID, Text: state}); err != nil {
+			log.Printf("ui: sendTyping %s: %v", chatJID, err)
+		}
+		return nil
+	}
 }
 
 // desktopNotify asks the terminal to raise a native notification via the OSC 9

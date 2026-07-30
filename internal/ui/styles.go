@@ -66,6 +66,9 @@ var (
 	// sent/delivered ticks use the muted style.
 	styleReceiptRead = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Bold(true)
 
+	// stylePresence renders the open chat's typing/online indicator.
+	stylePresence = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Italic(true)
+
 	// styleSelectedMsg highlights the header row of the selected message as a
 	// full-width bar, so selection is visible without shifting any text.
 	styleSelectedMsg = lipgloss.NewStyle().

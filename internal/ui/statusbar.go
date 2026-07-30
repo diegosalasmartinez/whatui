@@ -41,6 +41,7 @@ type statusBar struct {
 	query     string // active search query, shown only in modeSearch
 	notice    string // transient message (e.g. media download status), shown outside search
 	reminder  string // persistent "N waiting: names" indicator, empty when none pending
+	presence  string // open chat's presence ("escribiendo…"/"en línea"/…), empty when unknown
 }
 
 func (s statusBar) view() string {
@@ -64,6 +65,9 @@ func (s statusBar) view() string {
 	right := styleStatusBar.Render(connStr)
 	if s.reminder != "" {
 		right = styleStatusBar.Render(styleReminder.Render("⏰ "+s.reminder)+"  ") + right
+	}
+	if s.presence != "" {
+		right = styleStatusBar.Render(stylePresence.Render(s.presence)+"  ") + right
 	}
 
 	var searchStr string

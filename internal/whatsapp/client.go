@@ -95,6 +95,36 @@ func (c *Client) TopSentContacts(ctx context.Context, limit int) ([]string, erro
 	return c.store.TopSentContacts(ctx, limit)
 }
 
+// SendPresenceAvailable broadcasts that the user is online. WhatsApp only
+// forwards other users' presence once you've shared your own, so this is a
+// prerequisite for receiving typing and online events.
+func (c *Client) SendPresenceAvailable(ctx context.Context) error {
+	return c.wac.SendPresence(ctx, types.PresenceAvailable)
+}
+
+// SubscribePresence asks to receive a contact's presence (online/last-seen and
+// typing) updates.
+func (c *Client) SubscribePresence(ctx context.Context, chatJID string) error {
+	jid, err := types.ParseJID(chatJID)
+	if err != nil {
+		return err
+	}
+	return c.wac.SubscribePresence(ctx, jid)
+}
+
+// SendTyping broadcasts the user's own composing/paused state in a chat.
+func (c *Client) SendTyping(ctx context.Context, chatJID string, composing bool) error {
+	jid, err := types.ParseJID(chatJID)
+	if err != nil {
+		return err
+	}
+	state := types.ChatPresencePaused
+	if composing {
+		state = types.ChatPresenceComposing
+	}
+	return c.wac.SendChatPresence(ctx, jid, state, types.ChatPresenceMediaText)
+}
+
 // MarkChatRead sends read receipts for the incoming messages in a chat, grouped
 // by sender so group chats mark each participant's messages correctly.
 func (c *Client) MarkChatRead(ctx context.Context, chatJID string) error {

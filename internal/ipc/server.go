@@ -399,7 +399,22 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 					log.Printf("ipc: mark read %s: %v", cmd.ChatJID, err)
 				}
 			}
+			// Typing/online is a direct-chat concept; groups don't expose it.
+			if s.presence.SharePresence && !strings.HasSuffix(cmd.ChatJID, "@g.us") {
+				if err := s.wac.SubscribePresence(ctx, cmd.ChatJID); err != nil {
+					log.Printf("ipc: subscribe presence %s: %v", cmd.ChatJID, err)
+				}
+			}
 		}()
+
+	case CmdTyping:
+		if s.presence.SharePresence {
+			go func() {
+				if err := s.wac.SendTyping(ctx, cmd.ChatJID, cmd.Text == "composing"); err != nil {
+					log.Printf("ipc: send typing %s: %v", cmd.ChatJID, err)
+				}
+			}()
+		}
 
 	case CmdDownloadMedia:
 		go func() {
@@ -776,6 +791,14 @@ func convertEvent(raw whatsapp.Event) *Event {
 		return &Event{Type: EvtReaction, ChatJID: e.ChatJID, MessageID: e.MessageID, Reactions: e.Reactions}
 	case whatsapp.ReceiptEvent:
 		return &Event{Type: EvtReceipt, ChatJID: e.ChatJID, MessageIDs: e.MessageIDs, Status: e.Status}
+	case whatsapp.TypingEvent:
+		return &Event{Type: EvtTyping, ChatJID: e.ChatJID, Typing: e.Typing}
+	case whatsapp.PresenceEvent:
+		var lastSeen int64
+		if !e.LastSeen.IsZero() {
+			lastSeen = e.LastSeen.Unix()
+		}
+		return &Event{Type: EvtPresence, ChatJID: e.ChatJID, Online: e.Online, LastSeen: lastSeen}
 	case whatsapp.QRCodeEvent:
 		return &Event{Type: EvtQRCode, QRCode: e.Code}
 	default:

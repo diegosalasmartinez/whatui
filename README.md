@@ -156,6 +156,22 @@ hours, you get nudged three ways:
 Opening the chat clears its in-app reminder; the macOS nudges stop once you
 reply.
 
+## Read receipts and presence
+
+Your sent messages show delivery ticks — one for sent, two for delivered, two in
+blue once read. Opening a chat sends read receipts for its incoming messages. For
+the open chat, the status bar shows when the contact is typing (`escribiendo…`)
+or online, and your own typing is sent while you compose.
+
+Both are reciprocal on WhatsApp: sharing yours is what lets you see theirs. Turn
+either off under `[presence]` (this also hides the other side's from you):
+
+```toml
+[presence]
+send_read_receipts = true
+share_presence     = true
+```
+
 ## Scheduled messages
 
 Open a chat and press `S` to queue a message for later. First enter when to send

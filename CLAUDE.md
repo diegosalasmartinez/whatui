@@ -50,9 +50,11 @@ internal/
 
 Socket: `/tmp/whatui-daemon.sock` — newline-delimited JSON
 
-**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID), `aiAssistant` (+ instruction), `transcribe` (+ path to a recorded WAV), `scheduleMessage` (+ jid, text, sendAt unix), `loadScheduled`, `cancelScheduled` (+ scheduledID), `openChat` (+ chatJID: marks read / subscribes presence) — AI commands carry a requestID
+**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID), `aiAssistant` (+ instruction), `transcribe` (+ path to a recorded WAV), `scheduleMessage` (+ jid, text, sendAt unix), `loadScheduled`, `cancelScheduled` (+ scheduledID), `openChat` (+ chatJID: marks read / subscribes presence), `typing` (+ chatJID, text="composing"/"paused") — AI commands carry a requestID
 
-**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error), `aiProposal` (+ chatJID, text, error), `transcript` (+ text/error), `scheduledLoaded` (+ scheduled: the full pending list, broadcast on every add/cancel/send), `reminder` (+ chatJID, text=contact name — a watched contact is waiting on a reply), `receipt` (+ chatJID, messageIDs, status — the user's sent messages advanced to delivered/read)
+**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error), `aiProposal` (+ chatJID, text, error), `transcript` (+ text/error), `scheduledLoaded` (+ scheduled: the full pending list, broadcast on every add/cancel/send), `reminder` (+ chatJID, text=contact name — a watched contact is waiting on a reply), `receipt` (+ chatJID, messageIDs, status — the user's sent messages advanced to delivered/read), `typing` (+ chatJID, typing — a contact is composing), `presence` (+ chatJID, online, lastSeen — a contact's online state)
+
+**Read receipts & presence** (`[presence]` config, both default on): incoming `events.Receipt` advance a sent message's `status` (delivered/read → blue ticks); opening a chat (`openChat` command) marks its incoming messages read via `MarkChatRead` (grouped by sender). Typing/online is reciprocal — the daemon sends its own presence available at startup and subscribes to a contact on open (DMs only), which is what makes WhatsApp forward the contact's `ChatPresence` (typing) and `Presence` (online/last-seen); those surface in the status bar for the open chat. The user's own typing is sent on entering/leaving insert mode. `send_read_receipts` and `share_presence` gate each direction; turning them off also hides the other side's (WhatsApp reciprocity).
 
 **Scheduled messages** (`S`/`T`): a daemon-side scheduler (`server.go` `runScheduler`) ticks every 30s, sends anything past due through the same `deliver` path as a normal send, and self-heals on restart (past-due rows fire immediately). Persisted in the `scheduled_messages` table so the queue outlives the TUI and daemon. Failed sends retry up to 5 times, then drop.
 
@@ -185,12 +187,11 @@ launchctl list | grep whatuid                                           # check
 
 ## Current State
 
-**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders (auto-watch frequent contacts, in-TUI + macOS + OSC alerts), config-driven auto-replies, scheduled messages (`S`/`T`, daemon-side, survives restart), writing-style learning (daemon derives your voice from sent messages and feeds it to the AI features), opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting/rewrite/summary + natural-language assistant with tool calling + on-device voice input (opt-in, `a`/`s`/`A`/`V`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
+**Working:** QR auth, real-time message receive, send text and quoted replies, chat list with unread badges, message history (last 100/chat), reactions, quoted replies, @mention name resolution, reply reminders (auto-watch frequent contacts, in-TUI + macOS + OSC alerts), read receipts (delivery ticks + mark-read on open), typing/presence indicators, config-driven auto-replies, scheduled messages (`S`/`T`, daemon-side, survives restart), writing-style learning (daemon derives your voice from sent messages and feeds it to the AI features), opening image/video originals in the OS viewer and links in the browser (select + enter), AI reply drafting/rewrite/summary + natural-language assistant with tool calling + on-device voice input (opt-in, `a`/`s`/`A`/`V`), vi navigation, SQLite persistence, display names (incl. LID→phone→contact resolution), daemon+TUI split via Unix socket IPC.
 
 **Not yet implemented:**
 - Theme switching (config field exists, styles not wired)
 - Keybind config override (field exists, not wired)
 - Inline media rendering (images open externally; audio/stickers/documents show as placeholders)
 - Group member info
-- Read receipts / typing indicators
-- Search
+- Message search (chat-name search works; full-text over history does not)
