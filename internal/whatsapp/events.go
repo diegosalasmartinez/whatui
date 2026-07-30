@@ -48,6 +48,16 @@ type QRCodeEvent struct{ Code string }
 
 func (QRCodeEvent) isEvent() {}
 
+// ReceiptEvent reports that the user's own sent messages advanced to a delivery
+// status (delivered or read) — the blue-tick update.
+type ReceiptEvent struct {
+	ChatJID    string
+	MessageIDs []string
+	Status     int
+}
+
+func (ReceiptEvent) isEvent() {}
+
 // msgType returns a short string describing the kind of WhatsApp message,
 // used for logging when a message has no displayable text.
 func msgType(v *events.Message) string {
@@ -164,6 +174,31 @@ func (c *Client) handleEvent(raw interface{}) {
 			LastMessage:   msg.Content,
 			LastMessageAt: msg.Timestamp,
 		}}:
+		default:
+		}
+
+	case *events.Receipt:
+		var status int
+		switch v.Type {
+		case types.ReceiptTypeDelivered:
+			status = StatusDelivered
+		case types.ReceiptTypeRead, types.ReceiptTypePlayed:
+			status = StatusRead
+		default:
+			return // sender/read-self receipts don't affect our tick display
+		}
+		ctx := context.Background()
+		chatJID := c.normalizeJID(ctx, v.Chat).String()
+		ids := make([]string, len(v.MessageIDs))
+		for i, id := range v.MessageIDs {
+			ids[i] = string(id)
+		}
+		if err := c.store.UpdateMessageStatus(ctx, chatJID, ids, status); err != nil {
+			log.Printf("update receipt status: %v", err)
+			return
+		}
+		select {
+		case c.eventsCh <- ReceiptEvent{ChatJID: chatJID, MessageIDs: ids, Status: status}:
 		default:
 		}
 

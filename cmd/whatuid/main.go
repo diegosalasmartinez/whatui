@@ -149,7 +149,7 @@ func main() {
 	// Voice input is opt-in: enabled when a whisper.cpp model is available.
 	transcriber := buildTranscriber(cfg.Voice)
 
-	srv := ipc.NewServer(client, notifier, cfg.AutoReplies, aiService, transcriber)
+	srv := ipc.NewServer(client, notifier, cfg.AutoReplies, aiService, transcriber, cfg.Presence)
 
 	// Start the socket before Connect() so the TUI can connect and receive the
 	// QR code event while pairing is in progress.

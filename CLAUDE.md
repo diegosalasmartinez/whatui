@@ -50,9 +50,9 @@ internal/
 
 Socket: `/tmp/whatui-daemon.sock` — newline-delimited JSON
 
-**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID), `aiAssistant` (+ instruction), `transcribe` (+ path to a recorded WAV), `scheduleMessage` (+ jid, text, sendAt unix), `loadScheduled`, `cancelScheduled` (+ scheduledID) — AI commands carry a requestID
+**Commands (TUI → daemon):** `loadChats`, `loadMessages` (+ chatJID), `send` (+ jid, text, optional quotedID for replies), `downloadMedia` (+ chatJID, messageID), `aiGenerateReply` (+ chatJID, instruction), `aiRewrite` (+ text, instruction), `aiSummarize` (+ chatJID), `aiAssistant` (+ instruction), `transcribe` (+ path to a recorded WAV), `scheduleMessage` (+ jid, text, sendAt unix), `loadScheduled`, `cancelScheduled` (+ scheduledID), `openChat` (+ chatJID: marks read / subscribes presence) — AI commands carry a requestID
 
-**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error), `aiProposal` (+ chatJID, text, error), `transcript` (+ text/error), `scheduledLoaded` (+ scheduled: the full pending list, broadcast on every add/cancel/send), `reminder` (+ chatJID, text=contact name — a watched contact is waiting on a reply)
+**Events (daemon → TUI):** `chatsLoaded`, `messagesLoaded`, `message`, `chatUpdated`, `reaction`, `qrCode`, `mediaReady` (+ path/error), `aiDraftReady` (+ text/error — draft & rewrite), `aiSummary` (+ text/error), `aiProposal` (+ chatJID, text, error), `transcript` (+ text/error), `scheduledLoaded` (+ scheduled: the full pending list, broadcast on every add/cancel/send), `reminder` (+ chatJID, text=contact name — a watched contact is waiting on a reply), `receipt` (+ chatJID, messageIDs, status — the user's sent messages advanced to delivered/read)
 
 **Scheduled messages** (`S`/`T`): a daemon-side scheduler (`server.go` `runScheduler`) ticks every 30s, sends anything past due through the same `deliver` path as a normal send, and self-heals on restart (past-due rows fire immediately). Persisted in the `scheduled_messages` table so the queue outlives the TUI and daemon. Failed sends retry up to 5 times, then drop.
 
@@ -89,7 +89,7 @@ without a Full Disk Access grant. `internal/ui` never touches the DB (socket onl
 **Message retention:** `store.go` self-prunes to `MessageLimit` (100) newest
 messages per chat on every insert — the DB is bounded, not an infinite log.
 
-`messages` schema: `(id, chat_jid) PK, sender, sender_name, content, timestamp, is_from_me, quoted_id`
+`messages` schema: `(id, chat_jid) PK, sender, sender_name, content, timestamp, is_from_me, quoted_id, status` (`status`: outgoing delivery 1 sent / 2 delivered / 3 read)
 `chats` schema: `jid PK, name, last_message, last_message_at, unread_count`
 `scheduled_messages` schema: `id PK, chat_jid, text, send_at, created_at, attempts` — pending future sends, drained by the daemon scheduler
 

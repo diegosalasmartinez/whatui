@@ -11,6 +11,15 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// Delivery status of an outgoing message, advanced by receipts. Incoming
+// messages stay at StatusNone.
+const (
+	StatusNone      = 0
+	StatusSent      = 1
+	StatusDelivered = 2
+	StatusRead      = 3
+)
+
 // Message is the app-level representation of a WhatsApp message.
 type Message struct {
 	ID            string
@@ -26,6 +35,7 @@ type Message struct {
 	Reactions     map[string]int // emoji → count; populated only when loaded from DB
 	MediaType     string         // "image"/"video" if the message has downloadable media, else ""
 	MediaProto    []byte         // marshaled waE2E.Message, kept so the media can be downloaded on demand
+	Status        int            // outgoing delivery status (StatusSent/Delivered/Read); StatusNone for incoming
 }
 
 // mediaKind reports the downloadable media type of a message ("image" or
@@ -62,6 +72,7 @@ func (c *Client) Send(ctx context.Context, jid, text string) (Message, error) {
 		Content:    text,
 		Timestamp:  resp.Timestamp,
 		IsFromMe:   true,
+		Status:     StatusSent,
 	}, nil
 }
 
@@ -113,6 +124,7 @@ func (c *Client) SendReply(ctx context.Context, chatJID, text, quotedID string) 
 		QuotedID:      quotedID,
 		QuotedContent: quotedContent,
 		QuotedSender:  senderName,
+		Status:        StatusSent,
 	}, nil
 }
 

@@ -32,3 +32,9 @@ response = "on my way"
 enabled = true
 # interval_hours = 12   # how often to refresh the profile
 # sample_size    = 120  # how many recent sent messages to analyze
+
+# Read receipts and presence. Both are reciprocal on WhatsApp: sharing yours is
+# what lets you see the other person's, so turning these off also hides theirs.
+[presence]
+send_read_receipts = true  # send blue ticks when you open a chat
+share_presence     = true  # broadcast your online/typing state (needed to see others')

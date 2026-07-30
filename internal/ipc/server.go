@@ -27,6 +27,7 @@ type Server struct {
 	autoReplies []config.AutoReplyRule
 	ai          *ai.Service           // nil when AI features are disabled (no API key)
 	transcriber gowhisper.Transcriber // nil when voice input is disabled (no model)
+	presence    config.PresenceConfig
 	mu          sync.Mutex
 	clients     map[*serverConn]struct{}
 	pendingQR   string // non-empty while waiting for the user to scan the QR code
@@ -37,13 +38,14 @@ type serverConn struct {
 	sendCh chan Event
 }
 
-func NewServer(wac *whatsapp.Client, notifier *notify.Notifier, autoReplies []config.AutoReplyRule, aiService *ai.Service, transcriber gowhisper.Transcriber) *Server {
+func NewServer(wac *whatsapp.Client, notifier *notify.Notifier, autoReplies []config.AutoReplyRule, aiService *ai.Service, transcriber gowhisper.Transcriber, presence config.PresenceConfig) *Server {
 	s := &Server{
 		wac:         wac,
 		notifier:    notifier,
 		autoReplies: autoReplies,
 		ai:          aiService,
 		transcriber: transcriber,
+		presence:    presence,
 		clients:     make(map[*serverConn]struct{}),
 	}
 	// Surface reply reminders to connected TUIs, on top of the macOS banner.
@@ -390,6 +392,15 @@ func (s *Server) dispatch(cmd Command, sc *serverConn) {
 			s.broadcastScheduled(ctx)
 		}()
 
+	case CmdOpenChat:
+		go func() {
+			if s.presence.SendReadReceipts {
+				if err := s.wac.MarkChatRead(ctx, cmd.ChatJID); err != nil {
+					log.Printf("ipc: mark read %s: %v", cmd.ChatJID, err)
+				}
+			}
+		}()
+
 	case CmdDownloadMedia:
 		go func() {
 			evt := Event{Type: EvtMediaReady, MessageID: cmd.MessageID}
@@ -724,6 +735,7 @@ func convertMessage(m whatsapp.Message) Message {
 		QuotedSender:  m.QuotedSender,
 		Reactions:     m.Reactions,
 		MediaType:     m.MediaType,
+		Status:        m.Status,
 	}
 }
 
@@ -762,6 +774,8 @@ func convertEvent(raw whatsapp.Event) *Event {
 		return &Event{Type: EvtChatsLoaded, Chats: ipcChats}
 	case whatsapp.ReactionEvent:
 		return &Event{Type: EvtReaction, ChatJID: e.ChatJID, MessageID: e.MessageID, Reactions: e.Reactions}
+	case whatsapp.ReceiptEvent:
+		return &Event{Type: EvtReceipt, ChatJID: e.ChatJID, MessageIDs: e.MessageIDs, Status: e.Status}
 	case whatsapp.QRCodeEvent:
 		return &Event{Type: EvtQRCode, QRCode: e.Code}
 	default:

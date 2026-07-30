@@ -116,15 +116,31 @@ func (mp messagePane) renderLines() (lines []string, msgStart []int) {
 				sender = msg.Sender
 			}
 		}
+		glyph := ""
+		if msg.IsFromMe {
+			glyph = tickGlyph(msg.Status)
+		}
 		if selected {
 			// Full-width highlight bar; no gutter, so text never shifts.
-			lines = append(lines, styleSelectedMsg.Width(innerWidth).Render(sender+"  "+ts))
+			head := sender + "  " + ts
+			if glyph != "" {
+				head += " " + glyph
+			}
+			lines = append(lines, styleSelectedMsg.Width(innerWidth).Render(head))
 		} else {
 			senderStyle := styleFromMe
 			if !msg.IsFromMe {
 				senderStyle = styleForSender(msg.Sender)
 			}
-			lines = append(lines, fmt.Sprintf("%s  %s", senderStyle.Render(sender), styleMuted.Render(ts)))
+			line := fmt.Sprintf("%s  %s", senderStyle.Render(sender), styleMuted.Render(ts))
+			if glyph != "" {
+				tickStyle := styleMuted
+				if msg.Status == ipc.StatusRead {
+					tickStyle = styleReceiptRead
+				}
+				line += " " + tickStyle.Render(glyph)
+			}
+			lines = append(lines, line)
 		}
 
 		// Quote block: one line showing the replied-to sender and a text preview.
@@ -209,6 +225,18 @@ func (mp messagePane) renderLines() (lines []string, msgStart []int) {
 		lines = append(lines, "") // blank line between messages
 	}
 	return lines, msgStart
+}
+
+// tickGlyph maps a delivery status to its check mark: one for sent, two for
+// delivered or read (read is colored by the caller).
+func tickGlyph(status int) string {
+	switch status {
+	case ipc.StatusSent:
+		return "✓"
+	case ipc.StatusDelivered, ipc.StatusRead:
+		return "✓✓"
+	}
+	return ""
 }
 
 func (mp messagePane) view() string {

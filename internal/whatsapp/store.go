@@ -54,6 +54,7 @@ func (s *store) migrate() error {
 			quoted_sender  TEXT NOT NULL DEFAULT '',
 			media_type     TEXT NOT NULL DEFAULT '',
 			media_proto    BLOB,
+			status         INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (id, chat_jid)
 		);
 		CREATE INDEX IF NOT EXISTS messages_chat_jid ON messages(chat_jid, timestamp);
@@ -85,6 +86,7 @@ func (s *store) migrate() error {
 	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN quoted_sender  TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN media_type     TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN media_proto    BLOB`)
+	_, _ = s.db.Exec(`ALTER TABLE messages ADD COLUMN status         INTEGER NOT NULL DEFAULT 0`)
 
 	// Remove story-only chats: no last message and no stored messages means the
 	// conversation only had story views/reactions with no displayable text.
@@ -143,11 +145,11 @@ func (s *store) SaveMessage(ctx context.Context, msg Message, chatName string) e
 	defer tx.Rollback()
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id, quoted_content, quoted_sender, media_type, media_proto)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT OR IGNORE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, quoted_id, quoted_content, quoted_sender, media_type, media_proto, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		msg.ID, msg.ChatJID, msg.Sender, msg.SenderName, msg.Content,
 		msg.Timestamp.Unix(), boolToInt(msg.IsFromMe), msg.QuotedID,
-		msg.QuotedContent, msg.QuotedSender, msg.MediaType, msg.MediaProto,
+		msg.QuotedContent, msg.QuotedSender, msg.MediaType, msg.MediaProto, msg.Status,
 	)
 	if err != nil {
 		return err
@@ -294,10 +296,10 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 		SELECT m.id, m.chat_jid, m.sender, m.sender_name, m.content, m.timestamp, m.is_from_me, m.quoted_id,
 		       CASE WHEN m.quoted_content != '' THEN m.quoted_content ELSE COALESCE(q.content, '') END,
 		       COALESCE(NULLIF(q.sender_name, ''), NULLIF(m.quoted_sender, ''), ''),
-		       m.media_type
+		       m.media_type, m.status
 		FROM (
 			SELECT id, chat_jid, sender, sender_name, content, timestamp, is_from_me,
-			       quoted_id, quoted_content, quoted_sender, media_type
+			       quoted_id, quoted_content, quoted_sender, media_type, status
 			FROM messages
 			WHERE chat_jid = ?
 			ORDER BY timestamp DESC
@@ -316,7 +318,7 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 		var ts int64
 		var fromMe int
 		if err := rows.Scan(&m.ID, &m.ChatJID, &m.Sender, &m.SenderName, &m.Content, &ts, &fromMe,
-			&m.QuotedID, &m.QuotedContent, &m.QuotedSender, &m.MediaType); err != nil {
+			&m.QuotedID, &m.QuotedContent, &m.QuotedSender, &m.MediaType, &m.Status); err != nil {
 			return nil, err
 		}
 		m.Timestamp = time.Unix(ts, 0)
@@ -324,6 +326,27 @@ func (s *store) LoadMessages(ctx context.Context, chatJID string, limit int) ([]
 		msgs = append(msgs, m)
 	}
 	return msgs, rows.Err()
+}
+
+// UpdateMessageStatus advances the delivery status (delivered/read) of the
+// user's own sent messages named by ids, never downgrading. Incoming messages
+// are left untouched — only outgoing messages carry a status the UI shows.
+func (s *store) UpdateMessageStatus(ctx context.Context, chatJID string, ids []string, status int) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	args := make([]any, 0, len(ids)+3)
+	args = append(args, status, chatJID, status)
+	placeholders := make([]string, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	q := `UPDATE messages SET status = ?
+		WHERE chat_jid = ? AND is_from_me = 1 AND status < ?
+		  AND id IN (` + strings.Join(placeholders, ",") + `)`
+	_, err := s.db.ExecContext(ctx, q, args...)
+	return err
 }
 
 // RecentSentTexts returns the text of the user's most recent outgoing messages

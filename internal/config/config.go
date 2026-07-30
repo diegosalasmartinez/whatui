@@ -14,6 +14,15 @@ type Config struct {
 	AI            AIConfig            `toml:"ai"`
 	Voice         VoiceConfig         `toml:"voice"`
 	Style         StyleConfig         `toml:"style"`
+	Presence      PresenceConfig      `toml:"presence"`
+}
+
+// PresenceConfig controls the bidirectional read-receipt and presence signals.
+// Both are reciprocal on WhatsApp: sharing your own is what lets you see the
+// other person's, so turning these off also hides theirs from you.
+type PresenceConfig struct {
+	SendReadReceipts bool `toml:"send_read_receipts"` // send blue ticks when you open a chat
+	SharePresence    bool `toml:"share_presence"`     // broadcast your online/typing state
 }
 
 // StyleConfig configures the writing-style learner: the daemon periodically
@@ -63,6 +72,7 @@ var defaults = Config{
 	Keybinds:      map[string]string{},
 	Style:         StyleConfig{Enabled: true},
 	Notifications: NotificationsConfig{AutoWatchTop: 5},
+	Presence:      PresenceConfig{SendReadReceipts: true, SharePresence: true},
 }
 
 func Load(path string) (Config, error) {

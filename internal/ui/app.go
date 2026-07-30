@@ -72,6 +72,11 @@ type reminderReceived struct {
 	chatJID string
 	name    string
 }
+type receiptReceived struct {
+	chatJID    string
+	messageIDs []string
+	status     int
+}
 
 // proposal is a message the assistant wants to send, awaiting confirmation.
 // A non-zero sendAt means the assistant scheduled it rather than sending now.
@@ -119,6 +124,8 @@ func waitForEvent(ch <-chan ipc.Event) tea.Cmd {
 			return scheduledLoaded{list: evt.Scheduled}
 		case ipc.EvtReminder:
 			return reminderReceived{chatJID: evt.ChatJID, name: evt.Text}
+		case ipc.EvtReceipt:
+			return receiptReceived{chatJID: evt.ChatJID, messageIDs: evt.MessageIDs, status: evt.Status}
 		default:
 			log.Printf("ui: unhandled event type %q", evt.Type)
 			return unknownEvent{}
@@ -349,6 +356,20 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, waitForEvent(a.client.Events())
 
+	case receiptReceived:
+		if msg.chatJID == a.activeChatJID {
+			ids := make(map[string]bool, len(msg.messageIDs))
+			for _, id := range msg.messageIDs {
+				ids[id] = true
+			}
+			for i, m := range a.msgPane.messages {
+				if ids[m.ID] && m.IsFromMe && msg.status > m.Status {
+					a.msgPane.messages[i].Status = msg.status
+				}
+			}
+		}
+		return a, waitForEvent(a.client.Events())
+
 	case reminderReceived:
 		if msg.chatJID == a.activeChatJID {
 			return a, waitForEvent(a.client.Events())
@@ -432,7 +453,7 @@ func (a *App) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		return a, sendLoadMessages(a.client, jid)
+		return a, tea.Batch(sendLoadMessages(a.client, jid), sendOpenChat(a.client, jid))
 	case "backspace":
 		if len(a.chatList.query) > 0 {
 			runes := []rune(a.chatList.query)
@@ -808,7 +829,8 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		if a.focus == panelChats {
-			return a, sendLoadMessages(a.client, a.chatList.selectedJID())
+			jid := a.chatList.selectedJID()
+			return a, tea.Batch(sendLoadMessages(a.client, jid), sendOpenChat(a.client, jid))
 		}
 		if m, ok := a.msgPane.selectedMessage(); ok {
 			if m.MediaType != "" {
@@ -864,6 +886,20 @@ func sendLoadMessages(client *ipc.Client, chatJID string) tea.Cmd {
 	return func() tea.Msg {
 		if err := client.SendCommand(ipc.Command{Type: ipc.CmdLoadMessages, ChatJID: chatJID}); err != nil {
 			log.Printf("ui: sendLoadMessages %s: %v", chatJID, err)
+		}
+		return nil
+	}
+}
+
+// sendOpenChat tells the daemon the user opened a chat, so it can send read
+// receipts and subscribe to the contact's presence.
+func sendOpenChat(client *ipc.Client, chatJID string) tea.Cmd {
+	if chatJID == "" {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := client.SendCommand(ipc.Command{Type: ipc.CmdOpenChat, ChatJID: chatJID}); err != nil {
+			log.Printf("ui: sendOpenChat %s: %v", chatJID, err)
 		}
 		return nil
 	}

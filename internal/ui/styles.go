@@ -62,6 +62,10 @@ var (
 	// status bar.
 	styleReminder = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
 
+	// styleReceiptRead colors the double-check blue once a message is read;
+	// sent/delivered ticks use the muted style.
+	styleReceiptRead = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Bold(true)
+
 	// styleSelectedMsg highlights the header row of the selected message as a
 	// full-width bar, so selection is visible without shifting any text.
 	styleSelectedMsg = lipgloss.NewStyle().

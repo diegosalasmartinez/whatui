@@ -95,6 +95,36 @@ func (c *Client) TopSentContacts(ctx context.Context, limit int) ([]string, erro
 	return c.store.TopSentContacts(ctx, limit)
 }
 
+// MarkChatRead sends read receipts for the incoming messages in a chat, grouped
+// by sender so group chats mark each participant's messages correctly.
+func (c *Client) MarkChatRead(ctx context.Context, chatJID string) error {
+	chat, err := types.ParseJID(chatJID)
+	if err != nil {
+		return err
+	}
+	msgs, err := c.store.LoadMessages(ctx, chatJID, MessageLimit)
+	if err != nil {
+		return err
+	}
+	bySender := map[string][]types.MessageID{}
+	for _, m := range msgs {
+		if m.IsFromMe {
+			continue
+		}
+		bySender[m.Sender] = append(bySender[m.Sender], types.MessageID(m.ID))
+	}
+	for senderStr, ids := range bySender {
+		sender, err := types.ParseJID(senderStr)
+		if err != nil {
+			continue
+		}
+		if err := c.wac.MarkRead(ctx, ids, time.Now(), chat, sender); err != nil {
+			log.Printf("mark read %s: %v", chatJID, err)
+		}
+	}
+	return nil
+}
+
 func (c *Client) IsPaired() bool {
 	return c.wac.Store.ID != nil
 }
