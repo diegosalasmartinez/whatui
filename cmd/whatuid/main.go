@@ -13,13 +13,13 @@ import (
 
 	gowhisper "github.com/diegosalasmartinez/go-whisper"
 
-	"github.com/diegosalas/whatui/internal/ai"
-	"github.com/diegosalas/whatui/internal/config"
-	"github.com/diegosalas/whatui/internal/ipc"
-	"github.com/diegosalas/whatui/internal/notify"
-	"github.com/diegosalas/whatui/internal/paths"
-	"github.com/diegosalas/whatui/internal/style"
-	"github.com/diegosalas/whatui/internal/whatsapp"
+	"github.com/diegosalasmartinez/whatui/internal/ai"
+	"github.com/diegosalasmartinez/whatui/internal/config"
+	"github.com/diegosalasmartinez/whatui/internal/ipc"
+	"github.com/diegosalasmartinez/whatui/internal/notify"
+	"github.com/diegosalasmartinez/whatui/internal/paths"
+	"github.com/diegosalasmartinez/whatui/internal/style"
+	"github.com/diegosalasmartinez/whatui/internal/whatsapp"
 )
 
 // buildTranscriber returns a whisper transcriber if a model is available, else

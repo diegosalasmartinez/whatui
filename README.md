@@ -19,7 +19,7 @@ Two binaries run side by side:
 ## Install
 
 ```bash
-git clone https://github.com/diegosalas/whatui
+git clone https://github.com/diegosalasmartinez/whatui.git
 cd whatui
 make install
 ```

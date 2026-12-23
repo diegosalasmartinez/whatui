@@ -16,7 +16,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	gowhisper "github.com/diegosalasmartinez/go-whisper"
 
-	"github.com/diegosalas/whatui/internal/ipc"
+	"github.com/diegosalasmartinez/whatui/internal/ipc"
 	"github.com/mdp/qrterminal/v3"
 )
 

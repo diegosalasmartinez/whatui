@@ -1,4 +1,4 @@
-module github.com/diegosalas/whatui
+module github.com/diegosalasmartinez/whatui
 
 go 1.25.0
 
