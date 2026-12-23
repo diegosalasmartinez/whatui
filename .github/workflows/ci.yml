@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # CI skips whisper_cgo because it requires whisper-cpp headers and libraries.
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build ./...
