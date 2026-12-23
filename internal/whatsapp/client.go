@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/diegosalas/whatui/internal/paths"
+	"github.com/diegosalasmartinez/whatui/internal/paths"
 	_ "github.com/mattn/go-sqlite3"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"

@@ -6,8 +6,8 @@ import (
 	"os"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/diegosalas/whatui/internal/ipc"
-	"github.com/diegosalas/whatui/internal/ui"
+	"github.com/diegosalasmartinez/whatui/internal/ipc"
+	"github.com/diegosalasmartinez/whatui/internal/ui"
 )
 
 func main() {

@@ -14,10 +14,10 @@ import (
 	gowhisper "github.com/diegosalasmartinez/go-whisper"
 	"github.com/google/uuid"
 
-	"github.com/diegosalas/whatui/internal/ai"
-	"github.com/diegosalas/whatui/internal/config"
-	"github.com/diegosalas/whatui/internal/notify"
-	"github.com/diegosalas/whatui/internal/whatsapp"
+	"github.com/diegosalasmartinez/whatui/internal/ai"
+	"github.com/diegosalasmartinez/whatui/internal/config"
+	"github.com/diegosalasmartinez/whatui/internal/notify"
+	"github.com/diegosalasmartinez/whatui/internal/whatsapp"
 )
 
 // Server bridges whatsapp.Client events to connected TUI clients over a Unix socket.

@@ -19,7 +19,7 @@ Two binaries run side by side:
 ## Install
 
 ```bash
-git clone https://github.com/diegosalas/whatui
+git clone https://github.com/diegosalasmartinez/whatui.git
 cd whatui
 make install
 ```
@@ -282,6 +282,16 @@ model = "claude-sonnet-5"   # or claude-opus-4-8
 
 Only the active chat's recent messages are sent, and message content is not
 written to the daemon log.
+
+## Development
+
+SQLite requires CGO and the Xcode Command Line Tools. CI runs these checks on macOS.
+
+```bash
+go vet ./...
+go test ./...
+go build ./...
+```
 
 ## Project layout
 

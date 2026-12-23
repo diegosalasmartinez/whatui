@@ -3,7 +3,7 @@ package ui
 import (
 	"strings"
 
-	"github.com/diegosalas/whatui/internal/ipc"
+	"github.com/diegosalasmartinez/whatui/internal/ipc"
 	"github.com/mattn/go-runewidth"
 )
 

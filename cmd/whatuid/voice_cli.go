@@ -9,7 +9,7 @@ import (
 
 	gowhisper "github.com/diegosalasmartinez/go-whisper"
 
-	"github.com/diegosalas/whatui/internal/config"
+	"github.com/diegosalasmartinez/whatui/internal/config"
 )
 
 // newTranscriber builds the shell-out transcriber (whisper-cli). This is the
